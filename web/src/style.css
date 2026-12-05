@@ -756,6 +756,9 @@ body.in-game {
   background-size: 400% 300%;
   /* Broken: JAMMED / CRITICAL. */
   background-position: 100% 100%;
+  /* Per machine (set in game.ts): faces left or right, and a small random tilt. */
+  transform: scaleX(var(--flip, 1)) rotate(var(--tilt, 0deg));
+  transform-origin: 50% 85%;
   filter: drop-shadow(0 0 1.5px var(--lvl)) drop-shadow(0 0 5px color-mix(in srgb, var(--lvl) 55%, transparent));
 }
 

@@ -74,8 +74,10 @@ const BORED_MS = 1500;
 /** Solves this close together build a combo. */
 const COMBO_MS = 3000;
 /** Machine width as a share of the card's box; harder bugs are bigger machines. */
-const MACHINE_BASE = 1.15;
+const MACHINE_BASE = 1.4;
 const MACHINE_SCALE: Record<ComplexityLevel, number> = { easy: 0.82, medium: 1, hard: 1.18 };
+/** Each machine is tilted a little (up to this many degrees either way), so they don't all look the same. */
+const MACHINE_TILT_DEG = 9;
 /** The machine sheet's frame is 192 x 165. */
 const MACHINE_RATIO = 165 / 192;
 /** Platform image is 240 x 154; agents stand this far down its top face. */
@@ -487,6 +489,12 @@ export class Game {
     const machW = this.machineWidth(task);
     el.style.setProperty('--mach-w', `${machW}px`);
     el.style.setProperty('--mach-h', `${Math.round(machW * MACHINE_RATIO)}px`);
+    // Pseudo-random but stable per task: the same task always has the same tilt.
+    const r = Math.abs(Math.sin(task.id * 12.9898 + 78.233) * 43758.5453) % 1;
+    el.style.setProperty('--tilt', `${((r * 2 - 1) * MACHINE_TILT_DEG).toFixed(1)}deg`);
+    // About half the machines face the other way (mirrored), also stable per task.
+    const r2 = Math.abs(Math.sin(task.id * 39.3468 + 11.135) * 24634.6345) % 1;
+    el.style.setProperty('--flip', r2 < 0.5 ? '-1' : '1');
     // Each problem floats and spins a little out of step with the others.
     el.style.setProperty('--phase', `${-((task.id * 0.37) % 1) * 3}s`);
     el.style.setProperty('--spin-phase', `${-((task.id * 0.61) % 1) * 8}s`);
