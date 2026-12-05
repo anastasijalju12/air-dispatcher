@@ -89,6 +89,15 @@ export async function loadConfig(): Promise<{ config: PublicConfig; online: bool
   }
 }
 
+// --- Static media -------------------------------------------------------------
+
+/** Downloads a static file (a sound) as raw bytes. No timeout: big music files may take a while on a busy hotspot. */
+export async function loadBinary(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) throw new NetworkError(`Could not load ${url} (${res.status}).`);
+  return res.arrayBuffer();
+}
+
 // --- Screen data ------------------------------------------------------------
 
 export async function loadScreen(): Promise<ScreenData> {

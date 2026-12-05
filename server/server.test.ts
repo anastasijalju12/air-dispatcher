@@ -264,6 +264,15 @@ test('LAN address picker skips virtual adapters', () => {
   assert.equal(list.length, 1);
 });
 
+test('LAN address picker prefers Wi-Fi over a VirtualBox host-only adapter renamed to "Ethernet"', () => {
+  const mk = (address: string) => ({ address, netmask: '255.255.255.0', family: 'IPv4' as const, mac: '00:00:00:00:00:00', internal: false, cidr: null });
+  const list = listLanAddresses({
+    Ethernet: [mk('192.168.56.1')],
+    'Wi-Fi': [mk('192.168.15.116')],
+  });
+  assert.equal(list[0].address, '192.168.15.116');
+});
+
 // --- Abuse protection -------------------------------------------------------------
 
 test('admin lockout: 5 wrong PINs lock the IP, even the right PIN is refused until it expires', () => {

@@ -6,6 +6,7 @@ import { flushQueue, loadConfig, loadScreen, onQueuedResult, pendingCount, start
 import { $, escapeHtml, h, randomId, randomSeed, seconds } from './dom';
 import { Game, type GameEnd } from './game';
 import { mascotEl } from './mascot';
+import { preloadSounds, unlockAudio } from './sound';
 
 const NICK_KEY = 'air-dispatcher.nickname';
 const app = $('#app');
@@ -134,6 +135,7 @@ async function showHome(): Promise<void> {
     err.textContent = '';
     saveNickname(value);
     nick.blur();
+    unlockAudio(); // inside the tap: phones only allow sound after one
     startGame(value);
   });
 
@@ -290,3 +292,4 @@ function showResult(round: Round, end: GameEnd, req: ScoreRequest): void {
 startQueueSync();
 void flushQueue();
 void showHome();
+preloadSounds();

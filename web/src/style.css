@@ -320,8 +320,26 @@ label {
   --sy: 1.08;
 }
 
-.solving .mascot .bot {
-  animation: sway 1.1s ease-in-out infinite;
+/* Working on a machine: the agent's work sheet (4 x 2 frames, facing right). */
+.agent.solving .mascot .sprite {
+  background-image: var(--work-sheet) !important;
+  background-size: 400% 200%;
+  animation: work-frames 0.8s step-end infinite;
+}
+
+.agent.solving.work-left .mascot .sprite {
+  transform: translateX(-50%) scale(calc(var(--sx) * -1), var(--sy));
+}
+
+/* Load the work sheet early, so the first repair does not show an empty frame. */
+.agent .mascot::after {
+  content: '';
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  background-image: var(--work-sheet);
+  pointer-events: none;
 }
 
 .idle-bob .bot {
@@ -353,13 +371,31 @@ label {
   }
 }
 
-@keyframes sway {
-  0%,
-  100% {
-    transform: rotate(-5deg);
+@keyframes work-frames {
+  0% {
+    background-position: 0% 0%;
+  }
+  12.5% {
+    background-position: 33.333% 0%;
+  }
+  25% {
+    background-position: 66.667% 0%;
+  }
+  37.5% {
+    background-position: 100% 0%;
   }
   50% {
-    transform: rotate(5deg);
+    background-position: 0% 100%;
+  }
+  62.5% {
+    background-position: 33.333% 100%;
+  }
+  75% {
+    background-position: 66.667% 100%;
+  }
+  87.5%,
+  100% {
+    background-position: 100% 100%;
   }
 }
 
@@ -553,7 +589,7 @@ body.in-game {
 
 .hud {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, 1fr) auto;
   gap: 6px;
   padding: 6px 8px;
   flex: none;
@@ -579,6 +615,21 @@ body.in-game {
 .hud-val {
   font-size: 1.15rem;
   font-weight: 700;
+}
+
+.hud-sound {
+  font: inherit;
+  font-size: 1.1rem;
+  color: inherit;
+  width: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.hud-sound[aria-pressed='true'] {
+  opacity: 0.6;
 }
 
 .finished .hud-cell:first-child {
@@ -633,9 +684,14 @@ body.in-game {
   }
 }
 
-/* Task cards: a transparent cube spinning slowly inside a glowing ring, floating gently.
-   Color by difficulty: green = easy, yellow = medium, orange = hard.
-   Malicious tasks: a blinking red cube. */
+/* Task cards: every problem is a broken machine (web/public/machines/machine.png).
+   The sheet has 4 columns x 3 rows of 192x165 frames:
+     row 0 = running normally (used, tinted red, for malicious tasks)
+     row 1 = fixed, green graph on the screen (after a solve)
+     row 2 = cols 0-2 gears spinning (under repair), col 3 = JAMMED / CRITICAL (waiting for an agent)
+   Difficulty is visible four ways: size (set from game.ts), the colored glow under the machine,
+   the pips on its sign, and smoke (easy: none, medium: steam, hard: black smoke).
+   Malicious tasks: a red, blinking machine with a skull sign. */
 
 .card {
   position: absolute;
@@ -649,7 +705,8 @@ body.in-game {
   animation: pop-in 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
   transition: opacity 0.45s, transform 0.45s, filter 0.2s;
   --lvl: var(--easy);
-  --cube-edge: calc(var(--cube, 44px) * 0.44);
+  --mach-w: var(--cube, 44px);
+  --mach-h: calc(var(--cube, 44px) * 0.86);
 }
 
 .card.lvl-medium {
@@ -665,105 +722,202 @@ body.in-game {
   flex: none;
   width: var(--cube, 44px);
   height: var(--cube, 44px);
-  animation: float 3s ease-in-out infinite alternate;
-  animation-delay: var(--phase, 0s);
 }
 
+/* Colored floor glow under the machine. */
 .halo {
   position: absolute;
-  inset: -4px;
+  left: 50%;
+  bottom: calc(var(--mach-h) * -0.12);
+  width: calc(var(--mach-w) * 1.05);
+  height: calc(var(--mach-h) * 0.42);
+  transform: translateX(-50%);
   border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--lvl) 22%, transparent) 0 58%, color-mix(in srgb, var(--lvl) 7%, transparent) 70%, transparent 74%);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--lvl) 55%, transparent), color-mix(in srgb, var(--lvl) 14%, transparent) 70%, transparent);
   transition: background 0.2s;
 }
 
-.ring {
+.machine {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  transform: rotate(-90deg);
-  overflow: visible;
-}
-
-.ring-track {
-  fill: none;
-  stroke: color-mix(in srgb, var(--lvl) 45%, transparent);
-  stroke-width: 1.6;
-}
-
-.ring-fill {
-  fill: none;
-  stroke: var(--agent, var(--accent));
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-dasharray: 100;
-  stroke-dashoffset: 100;
-  filter: drop-shadow(0 0 3px var(--agent, var(--accent)));
-  opacity: 0;
-}
-
-.card.assigned .ring-fill,
-.card.solved .ring-fill {
-  opacity: 1;
-}
-
-.cube-scene {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  perspective: 300px;
+  left: 50%;
+  bottom: 0;
+  width: var(--mach-w);
+  height: var(--mach-h);
+  margin-left: calc(var(--mach-w) / -2);
+  transform-origin: 50% 100%;
   pointer-events: none;
 }
 
-.cube {
-  width: var(--cube-edge);
-  height: var(--cube-edge);
-  position: relative;
-  transform-style: preserve-3d;
-  animation: spin 8s linear infinite;
-  animation-delay: var(--spin-phase, 0s);
-}
-
-.cube .f {
+.machine-sprite {
   position: absolute;
   inset: 0;
-  border: 1.6px solid var(--lvl);
-  background: color-mix(in srgb, var(--lvl) 13%, transparent);
-  box-shadow: inset 0 0 6px color-mix(in srgb, var(--lvl) 35%, transparent);
+  background-image: url('/machines/machine.png');
+  background-repeat: no-repeat;
+  background-size: 400% 300%;
+  /* Broken: JAMMED / CRITICAL. */
+  background-position: 100% 100%;
+  filter: drop-shadow(0 0 1.5px var(--lvl)) drop-shadow(0 0 5px color-mix(in srgb, var(--lvl) 55%, transparent));
 }
 
-.cube .f1 {
-  transform: translateZ(calc(var(--cube-edge) / 2));
+/* A waiting machine rattles every now and then. */
+.card:not(.assigned) .machine,
+.card.doomed .machine {
+  animation: rattle 1.4s ease-in-out infinite;
+  animation-delay: var(--phase, 0s);
 }
-.cube .f2 {
-  transform: rotateY(180deg) translateZ(calc(var(--cube-edge) / 2));
+
+/* Under repair: gears spin, the machine hums. */
+.card.fixing .machine-sprite {
+  background-position-y: 100%;
+  animation: machine-fixing 0.33s step-end infinite;
 }
-.cube .f3 {
-  transform: rotateY(90deg) translateZ(calc(var(--cube-edge) / 2));
+
+.card.fixing .machine {
+  animation: hum 0.12s linear infinite;
 }
-.cube .f4 {
-  transform: rotateY(-90deg) translateZ(calc(var(--cube-edge) / 2));
+
+.card.fixing .smoke {
+  display: none;
 }
-.cube .f5 {
-  transform: rotateX(90deg) translateZ(calc(var(--cube-edge) / 2));
+
+/* Smoke above the machine: steam for medium, thick black smoke for hard. */
+.smoke {
+  position: absolute;
+  /* Rises from the right side of the machine, clear of the sign in the middle. */
+  left: calc(50% + var(--mach-w) * 0.3);
+  bottom: calc(var(--mach-h) * 0.62);
+  width: 0;
+  height: 0;
+  display: none;
+  pointer-events: none;
 }
-.cube .f6 {
-  transform: rotateX(-90deg) translateZ(calc(var(--cube-edge) / 2));
+
+.card.lvl-medium:not(.mal) .smoke,
+.card.lvl-hard:not(.mal) .smoke {
+  display: block;
+}
+
+.smoke i {
+  position: absolute;
+  left: calc(var(--cube, 44px) * -0.1);
+  top: 0;
+  width: calc(var(--cube, 44px) * 0.22);
+  height: calc(var(--cube, 44px) * 0.22);
+  border-radius: 50%;
+  background: rgba(235, 240, 250, 0.7);
+  filter: blur(1px);
+  opacity: 0;
+  animation: smoke 2.4s ease-out infinite;
+}
+
+.smoke i:nth-child(2) {
+  animation-delay: 0.8s;
+  left: calc(var(--cube, 44px) * 0.05);
+}
+
+.smoke i:nth-child(3) {
+  animation-delay: 1.6s;
+}
+
+.card.lvl-medium .smoke i:nth-child(3) {
+  display: none;
+}
+
+.card.lvl-hard .smoke i {
+  width: calc(var(--cube, 44px) * 0.3);
+  height: calc(var(--cube, 44px) * 0.3);
+  /* Grey-brown smoke with a hot edge, so it reads on the dark field. */
+  background: radial-gradient(circle, rgba(150, 140, 135, 0.95) 0 45%, rgba(95, 88, 90, 0.85) 70%, rgba(255, 140, 50, 0.35));
+  filter: blur(1px);
+  animation-duration: 1.5s;
+}
+
+.card.lvl-hard .smoke i:nth-child(2) {
+  animation-delay: 0.5s;
+}
+
+.card.lvl-hard .smoke i:nth-child(3) {
+  animation-delay: 1s;
+}
+
+/* Sign on top of the machine: problem icon + difficulty pips. */
+.prob-sign {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--cube, 44px) - var(--mach-h) - 2px);
+  transform: translate(-50%, -55%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px 1px 3px;
+  border-radius: 999px;
+  background: rgba(10, 10, 20, 0.88);
+  border: 1.5px solid var(--lvl);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--lvl) 50%, transparent);
+  z-index: 1;
+  pointer-events: none;
 }
 
 .prob-icon {
-  position: absolute;
-  inset: 0;
   display: grid;
   place-items: center;
-  font-size: calc(var(--cube, 44px) * 0.27);
+  font-size: calc(var(--cube, 44px) * 0.22);
   font-weight: 800;
   line-height: 1;
   color: var(--lvl);
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lvl) 85%, transparent)) drop-shadow(0 1px 1px #000);
+}
+
+.prob-icon svg {
+  width: calc(var(--cube, 44px) * 0.26);
+  height: calc(var(--cube, 44px) * 0.26);
+}
+
+.pips {
+  display: flex;
+  gap: 2px;
+}
+
+.pips i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.pips i.on {
+  background: var(--lvl);
+  box-shadow: 0 0 3px var(--lvl);
+}
+
+/* Repair progress, in the agent's color. */
+.work-bar {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--cube, 44px) - 6px);
+  width: calc(var(--mach-w) * 0.7);
+  height: 4px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.2s;
   pointer-events: none;
+  z-index: 1;
+}
+
+.work-bar i {
+  display: block;
+  height: 100%;
+  background: var(--agent, var(--accent));
+  box-shadow: 0 0 6px var(--agent, var(--accent));
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+.card.fixing .work-bar,
+.card.solved .work-bar {
+  opacity: 1;
 }
 
 .chips {
@@ -775,6 +929,8 @@ body.in-game {
   font-size: 0.56rem;
   line-height: 1.15;
   color: var(--muted);
+  text-shadow: 0 1px 2px #000, 0 0 4px #000;
+  z-index: 1;
 }
 
 .card-eta {
@@ -784,6 +940,8 @@ body.in-game {
   color: var(--text);
   font-size: 0.6rem;
   white-space: nowrap;
+  text-shadow: 0 1px 2px #000;
+  z-index: 1;
 }
 
 .card-name {
@@ -801,65 +959,84 @@ body.in-game {
   text-shadow: 0 1px 3px #000, 0 0 6px #000;
 }
 
-@keyframes float {
-  from {
-    transform: translateY(-2.5px) rotate(-1.5deg);
+@keyframes rattle {
+  0%,
+  22%,
+  100% {
+    transform: none;
   }
-  to {
-    transform: translateY(2.5px) rotate(1.5deg);
+  4% {
+    transform: translateX(-2px) rotate(-2deg);
+  }
+  8% {
+    transform: translateX(2px) rotate(2deg);
+  }
+  12% {
+    transform: translateX(-1.5px) rotate(-1deg);
+  }
+  16% {
+    transform: translateX(1.5px) rotate(1deg);
   }
 }
 
-@keyframes spin {
-  from {
-    transform: rotateX(-30deg) rotateY(0deg);
-  }
-  to {
-    transform: rotateX(-30deg) rotateY(360deg);
+@keyframes hum {
+  50% {
+    transform: translateX(0.8px);
   }
 }
 
-/* Malicious: red cube that blinks, so it clearly stands apart from the green / yellow / orange bugs. */
+@keyframes machine-fixing {
+  0% {
+    background-position-x: 0%;
+  }
+  33.33% {
+    background-position-x: 33.333%;
+  }
+  66.67%,
+  100% {
+    background-position-x: 66.667%;
+  }
+}
+
+@keyframes smoke {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.5);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(var(--cube, 44px) * 0.12), calc(var(--cube, 44px) * -0.55)) scale(1.6);
+  }
+}
+
+/* Malicious: a red machine that runs normally and blinks, so it clearly stands apart from the bugs. */
 .card.mal {
   --lvl: #ff2a3d;
 }
 
+.card.mal .machine-sprite {
+  background-position-y: 0%;
+  animation: walk-frames 1.2s step-end infinite;
+  filter: sepia(1) saturate(6) hue-rotate(-45deg) brightness(0.85) drop-shadow(0 0 2px #ff2a3d) drop-shadow(0 0 7px rgba(255, 42, 61, 0.7));
+}
+
 .card.mal .prob {
-  animation:
-    float 3s ease-in-out infinite alternate,
-    mal-blink 0.9s ease-in-out infinite;
-  animation-delay: var(--phase, 0s), 0s;
+  animation: mal-blink 0.9s ease-in-out infinite;
 }
 
 .card.mal.expiring .prob {
-  animation:
-    float 3s ease-in-out infinite alternate,
-    mal-blink 0.45s ease-in-out infinite;
+  animation: mal-blink 0.45s ease-in-out infinite;
 }
 
 .card.mal .halo {
-  background: radial-gradient(circle, rgba(255, 42, 61, 0.3) 0 58%, rgba(255, 42, 61, 0.12) 70%, transparent 74%);
-}
-
-.card.mal .ring-track {
-  stroke: #ff2a3d;
-  stroke-width: 2.2;
-}
-
-.card.mal .cube .f {
-  border-color: #ff2a3d;
-  background: rgba(255, 42, 61, 0.2);
-  box-shadow: inset 0 0 8px rgba(255, 42, 61, 0.55);
-}
-
-.prob-icon svg {
-  width: calc(var(--cube, 44px) * 0.46);
-  height: calc(var(--cube, 44px) * 0.46);
+  background: radial-gradient(closest-side, rgba(255, 42, 61, 0.6), rgba(255, 42, 61, 0.16) 70%, transparent);
 }
 
 .card.mal .prob-icon {
   color: #ffd9dd;
-  filter: drop-shadow(0 0 4px #ff2a3d) drop-shadow(0 1px 1px #000);
 }
 
 .card.mal .card-name {
@@ -873,7 +1050,7 @@ body.in-game {
     filter: drop-shadow(0 0 10px rgba(255, 42, 61, 0.95)) brightness(1.15);
   }
   50% {
-    opacity: 0.45;
+    opacity: 0.5;
     filter: drop-shadow(0 0 0 rgba(255, 42, 61, 0)) brightness(0.8);
   }
 }
@@ -881,11 +1058,11 @@ body.in-game {
 /* States */
 
 .card.targetable .halo {
-  background: radial-gradient(circle, color-mix(in srgb, var(--lvl) 34%, transparent) 0 58%, color-mix(in srgb, var(--lvl) 12%, transparent) 70%, transparent 74%);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--lvl) 75%, transparent), color-mix(in srgb, var(--lvl) 22%, transparent) 70%, transparent);
 }
 
 .card.mal.targetable .halo {
-  background: radial-gradient(circle, rgba(255, 42, 61, 0.42) 0 58%, rgba(255, 42, 61, 0.16) 70%, transparent 74%);
+  background: radial-gradient(closest-side, rgba(255, 42, 61, 0.75), rgba(255, 42, 61, 0.22) 70%, transparent);
 }
 
 .card.targetable .card-eta {
@@ -894,13 +1071,8 @@ body.in-game {
   border-radius: 6px;
 }
 
-.card.drop-over .prob {
-  filter: drop-shadow(0 0 10px var(--accent));
-}
-
-.card.drop-over .ring-track {
-  stroke: var(--accent);
-  stroke-width: 2.6;
+.card.drop-over .machine {
+  filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 10px var(--accent));
 }
 
 .card.assigned {
@@ -908,21 +1080,27 @@ body.in-game {
 }
 
 .card.assigned .halo {
-  background: radial-gradient(circle, color-mix(in srgb, var(--agent) 22%, transparent) 0 58%, transparent 74%);
-}
-
-.card.assigned .cube {
-  animation-duration: 2.2s;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--agent) 50%, transparent), transparent);
 }
 
 .card.expiring .prob {
-  animation: float 3s ease-in-out infinite alternate, blink 0.5s ease-in-out infinite alternate;
+  animation: blink 0.5s ease-in-out infinite alternate;
 }
 
+/* Fixed: green graph on the screen, a little bounce, then gone. */
 .card.solved {
-  opacity: 0;
-  transform: scale(1.35);
-  filter: brightness(1.8);
+  animation: machine-done 0.9s ease-out forwards;
+}
+
+.card.solved .machine-sprite {
+  background-position-y: 50%;
+  animation: walk-frames 0.5s step-end infinite;
+  filter: drop-shadow(0 0 2px var(--easy)) drop-shadow(0 0 10px var(--easy));
+}
+
+.card.solved .smoke,
+.card.solved .prob-sign {
+  display: none;
 }
 
 .card.expired {
@@ -934,6 +1112,27 @@ body.in-game {
   opacity: 0;
   transform: scale(1.3) rotate(-10deg);
   filter: drop-shadow(0 0 14px var(--danger)) saturate(2);
+}
+
+@keyframes machine-done {
+  0% {
+    transform: none;
+  }
+  15% {
+    transform: scale(1.12, 0.9);
+  }
+  30% {
+    transform: scale(0.95, 1.08);
+  }
+  45%,
+  70% {
+    transform: none;
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
 }
 
 @keyframes pop-in {
@@ -1036,6 +1235,40 @@ body.in-game {
   box-shadow: 0 0 0 2px var(--agent), 0 0 26px color-mix(in srgb, var(--agent) 45%, transparent);
 }
 
+/* Each agent's platform (web/public/platforms/<id>.png): its home on the base line. */
+
+.platforms {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.platform {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--plat-w, 70px);
+  height: var(--plat-h, 45px);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.55));
+  transition: filter 0.2s, opacity 0.2s;
+}
+
+.platform.selected {
+  filter: drop-shadow(0 0 4px var(--agent)) drop-shadow(0 0 14px var(--agent));
+}
+
+.platform.away {
+  opacity: 0.6;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.55)) saturate(0.4) brightness(0.75);
+}
+
+.platform.blocked {
+  filter: drop-shadow(0 0 8px var(--danger)) sepia(1) saturate(4) hue-rotate(-50deg) brightness(0.8);
+}
+
 /* Agents walking on the field */
 
 .agents-layer {
@@ -1083,49 +1316,6 @@ body.in-game {
   }
   to {
     transform: scale(1.3);
-  }
-}
-
-.agent .bubble {
-  position: absolute;
-  top: -14px;
-  left: 55%;
-  display: none;
-  gap: 3px;
-  padding: 3px 6px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.92);
-}
-
-.agent.solving .bubble {
-  display: flex;
-}
-
-.bubble i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: #333;
-  animation: think 0.9s ease-in-out infinite;
-}
-
-.bubble i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-
-.bubble i:nth-child(3) {
-  animation-delay: 0.3s;
-}
-
-@keyframes think {
-  0%,
-  100% {
-    opacity: 0.3;
-    transform: translateY(0);
-  }
-  50% {
-    opacity: 1;
-    transform: translateY(-2px);
   }
 }
 
@@ -2013,15 +2203,15 @@ body.in-game {
 
 /* Bugs that wait too long get impatient, then angry. */
 .card.impatient .halo {
-  background: radial-gradient(circle, rgba(255, 150, 60, 0.38) 0 58%, rgba(255, 150, 60, 0.12) 70%, transparent 74%);
+  background: radial-gradient(closest-side, rgba(255, 150, 60, 0.7), rgba(255, 150, 60, 0.2) 70%, transparent);
 }
 
 .card.angry .halo {
-  background: radial-gradient(circle, rgba(255, 70, 50, 0.5) 0 58%, rgba(255, 70, 50, 0.18) 70%, transparent 74%);
+  background: radial-gradient(closest-side, rgba(255, 70, 50, 0.85), rgba(255, 70, 50, 0.25) 70%, transparent);
   animation: angry-pulse 0.6s ease-in-out infinite alternate;
 }
 
-.card.angry .cube-scene {
+.card.angry .machine {
   animation: jitter 0.28s linear infinite;
 }
 
@@ -2345,13 +2535,13 @@ body.in-game {
 }
 
 /* An agent is on the way but will arrive too late. */
-.card.doomed .ring-fill {
-  stroke: var(--danger);
-  filter: drop-shadow(0 0 4px var(--danger));
+.card.doomed .work-bar i {
+  background: var(--danger);
+  box-shadow: 0 0 6px var(--danger);
 }
 
 .card.doomed .halo {
-  background: radial-gradient(circle, rgba(255, 70, 50, 0.45) 0 58%, rgba(255, 70, 50, 0.16) 70%, transparent 74%);
+  background: radial-gradient(closest-side, rgba(255, 70, 50, 0.75), rgba(255, 70, 50, 0.22) 70%, transparent);
 }
 
 /* The bug that ended the round. */

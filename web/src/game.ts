@@ -4,6 +4,7 @@
  */
 import {
   AGENTS,
+  bugIntervalMs,
   complexityLevel,
   estimateMs,
   solveSpeed,
@@ -13,14 +14,16 @@ import {
   RoundState,
   type AgentId,
   type Assignment,
+  type ComplexityLevel,
   type Round,
   type RoundSummary,
   type Task,
 } from '../../shared/rules';
 import { escapeHtml, h, prefersReducedMotion, seconds, vibrate } from './dom';
 import { problemIcon } from './icons';
-import { mascotEl, setMascotView } from './mascot';
+import { mascotEl, platformUrl, setMascotView } from './mascot';
 import { line, PERSONALITIES } from './personality';
+import { isMuted, playMusic, playSound, setMuted, stopMusic } from './sound';
 
 export interface GameEnd {
   summary: RoundSummary;
@@ -34,8 +37,8 @@ interface Point {
 
 interface CardView {
   el: HTMLDivElement;
-  /** Progress ring around the cube (stroke-dashoffset 100 = empty, 0 = full). */
-  ring: SVGCircleElement;
+  /** Repair progress bar under the machine (scaleX 0 = not started, 1 = done). */
+  progress: HTMLElement;
   eta: HTMLElement;
   /** Fuse bar (bugs only). */
   fuse: HTMLElement | null;
@@ -49,10 +52,14 @@ interface Layout {
   fieldH: number;
   cardW: number;
   cardH: number;
-  /** Size of the problem object (cube + ring) inside a card. */
+  /** Size of the box that holds the machine inside a card (the machine's bottom is the box's bottom). */
   cube: number;
   mascotH: number;
   mascotW: number;
+  /** y of an agent's feet at home (on its platform). */
+  homeY: number;
+  platW: number;
+  platH: number;
 }
 
 const COUNTDOWN_STEP_MS = 750;
@@ -66,6 +73,18 @@ const END_DELAY_MS = 2200;
 const BORED_MS = 1500;
 /** Solves this close together build a combo. */
 const COMBO_MS = 3000;
+/** Machine width as a share of the card's box; harder bugs are bigger machines. */
+const MACHINE_BASE = 1.15;
+const MACHINE_SCALE: Record<ComplexityLevel, number> = { easy: 0.82, medium: 1, hard: 1.18 };
+/** The machine sheet's frame is 192 x 165. */
+const MACHINE_RATIO = 165 / 192;
+/** Platform image is 240 x 154; agents stand this far down its top face. */
+const PLATFORM_RATIO = 154 / 240;
+const PLATFORM_FEET = 0.45;
+/** The music switches to the fast track once bugs come this much faster than at the start. */
+const FAST_MUSIC_AT = 0.75;
+/** The "game over" sound comes right after the bang. */
+const GAME_OVER_SOUND_DELAY_MS = 350;
 
 export class Game {
   private readonly root: HTMLElement;
@@ -84,6 +103,7 @@ export class Game {
   private readonly solvedEl: HTMLElement;
   private readonly nextEl: HTMLElement;
   private readonly slots: HTMLButtonElement[] = [];
+  private readonly platforms: HTMLDivElement[] = [];
   private readonly slotStatus: HTMLElement[] = [];
   private readonly agents: HTMLDivElement[] = [];
   private readonly mascots: HTMLDivElement[] = [];
@@ -95,6 +115,9 @@ export class Game {
   private readonly boredSaid: boolean[] = [];
   private lastSolveAt = -Infinity;
   private combo = 0;
+  /** Bugs that have appeared so far (for the music tempo). */
+  private bugsShown = 0;
+  private fastMusic = false;
 
   private layout!: Layout;
   private startPerf = 0;
@@ -120,11 +143,13 @@ export class Game {
         <div class="hud-cell"><span class="hud-label">Time</span><span class="hud-val mono" data-timer>0.0</span></div>
         <div class="hud-cell"><span class="hud-label">Solved</span><span class="hud-val mono" data-solved>0</span></div>
         <div class="hud-cell"><span class="hud-label">Next bug</span><span class="hud-val mono" data-next>-</span></div>
+        <button class="hud-sound" type="button" data-sound></button>
       </header>
       <div class="arena">
         <div class="field"></div>
         <svg class="lines" aria-hidden="true"></svg>
         <div class="tray"></div>
+        <div class="platforms" aria-hidden="true"></div>
         <div class="agents-layer"></div>
         <div class="fx-layer" aria-hidden="true"></div>
         <div class="hint" aria-live="polite"></div>
@@ -145,6 +170,7 @@ export class Game {
 
     const tray = this.el.querySelector<HTMLDivElement>('.tray')!;
     const layer = this.el.querySelector<HTMLDivElement>('.agents-layer')!;
+    const platforms = this.el.querySelector<HTMLDivElement>('.platforms')!;
     round.team.forEach((member, a) => {
       const info = AGENTS[member.id];
       const slot = h(
@@ -164,10 +190,16 @@ export class Game {
       this.slots.push(slot);
       this.slotStatus.push(slot.querySelector('.slot-status')!);
 
+      const platform = h('div', 'platform');
+      platform.style.backgroundImage = `url("${platformUrl(member.id)}")`;
+      platform.style.setProperty('--agent', info.color);
+      platforms.appendChild(platform);
+      this.platforms.push(platform);
+
       const agent = h(
         'div',
         `agent agent-${member.id}`,
-        `<div class="bubble"><i></i><i></i><i></i></div><div class="lock">🔒</div><div class="zzz"><i>z</i><i>z</i><i>z</i></div><div class="say"></div>`,
+        `<div class="lock">🔒</div><div class="zzz"><i>z</i><i>z</i><i>z</i></div><div class="say"></div>`,
       );
       agent.style.setProperty('--agent', info.color);
       const m = mascotEl(member.id);
@@ -187,6 +219,7 @@ export class Game {
     });
 
     this.bindInput();
+    this.bindSoundButton();
   }
 
   start(): void {
@@ -196,6 +229,7 @@ export class Game {
     window.addEventListener('resize', onResize);
     this.cleanup.push(() => window.removeEventListener('resize', onResize));
 
+    playMusic('music-start');
     const steps = ['3', '2', '1'];
     let i = 0;
     const tick = () => {
@@ -219,6 +253,7 @@ export class Game {
   }
 
   destroy(): void {
+    stopMusic();
     cancelAnimationFrame(this.raf);
     window.clearTimeout(this.toastTimer);
     for (const timer of this.sayTimers) window.clearTimeout(timer);
@@ -233,7 +268,10 @@ export class Game {
     const W = r.width;
     const H = r.height;
     const mascotH = Math.round(Math.min(64, Math.max(42, H * 0.075)));
-    const trayH = Math.round(mascotH + 70);
+    // Each agent stands on its platform; the slot's name and stats sit below the platform.
+    const platW = Math.round(Math.min(W / this.round.team.length - 16, mascotH * 1.35));
+    const platH = Math.round(platW * PLATFORM_RATIO);
+    const trayH = Math.round(mascotH + 4 + platH * (1 - PLATFORM_FEET) + 76);
     const fieldH = H - trayH;
     const colW = W / GRID_COLS;
     const rowH = fieldH / GRID_ROWS;
@@ -249,6 +287,9 @@ export class Game {
       cube: Math.round(Math.max(30, Math.min(cardW * 0.62, cardH - 26, 70))),
       mascotH,
       mascotW: Math.round((mascotH * 100) / 120),
+      homeY: fieldH + mascotH + 4,
+      platW,
+      platH,
     };
     this.arena.style.setProperty('--tray-h', `${trayH}px`);
     this.arena.style.setProperty('--card-w', `${this.layout.cardW}px`);
@@ -256,6 +297,12 @@ export class Game {
     this.arena.style.setProperty('--cube', `${this.layout.cube}px`);
     this.arena.style.setProperty('--mascot-h', `${mascotH}px`);
     this.arena.style.setProperty('--mascot-w', `${this.layout.mascotW}px`);
+    this.arena.style.setProperty('--plat-w', `${platW}px`);
+    this.arena.style.setProperty('--plat-h', `${platH}px`);
+    this.platforms.forEach((p, a) => {
+      const home = this.home(a);
+      p.style.transform = `translate(${home.x - platW / 2}px, ${home.y - platH * PLATFORM_FEET}px)`;
+    });
     this.lines.setAttribute('viewBox', `0 0 ${W} ${H}`);
     for (const [k, view] of this.cards) this.placeCard(this.round.tasks[k], view.el);
   }
@@ -271,19 +318,29 @@ export class Game {
     el.style.top = `${c.y - this.layout.cardH / 2}px`;
   }
 
-  /** Where the agent stands (feet) when at home. */
+  /** Where the agent stands (feet) when at home: on its platform. */
   private home(a: number): Point {
-    const { W, fieldH, mascotH } = this.layout;
-    return { x: ((a + 0.5) * W) / this.round.team.length, y: fieldH + mascotH + 6 };
+    const { W, homeY } = this.layout;
+    return { x: ((a + 0.5) * W) / this.round.team.length, y: homeY };
   }
 
-  /** Where the agent stands (feet) when working on a task: right next to the cube, so the name stays readable. */
-  private spot(task: Task): Point {
+  /** Width of a task's machine on screen. */
+  private machineWidth(task: Task): number {
+    const scale = task.kind === 'malicious' ? 1 : MACHINE_SCALE[complexityLevel(task.complexity)];
+    return Math.round(this.layout.cube * MACHINE_BASE * scale);
+  }
+
+  /**
+   * Where the agent stands (feet) when working on a task: at the machine's right side, facing it,
+   * or at its left side when there is no room on the right.
+   */
+  private spot(task: Task): Point & { faceLeft: boolean } {
     const c = this.cardCenter(task);
-    const { cube, cardH, mascotW, W } = this.layout;
-    // Keep the agent (and its thinking bubble) inside the screen near the right edge.
-    const x = Math.min(c.x + cube / 2 + mascotW * 0.2, W - mascotW * 0.95);
-    return { x, y: c.y - cardH / 2 + cube + 2 };
+    const { cube, cardH, mascotW, mascotH, W } = this.layout;
+    const reach = this.machineWidth(task) * 0.42 + mascotH * 0.22;
+    const y = c.y - cardH / 2 + cube + 2;
+    if (c.x + reach + mascotW * 0.6 <= W) return { x: c.x + reach, y, faceLeft: true };
+    return { x: Math.max(mascotW * 0.6, c.x - reach), y, faceLeft: false };
   }
 
   /** Position on the straight line between two points (diagonal when the task is diagonal from the agent). */
@@ -323,8 +380,11 @@ export class Game {
     this.renderAgents(t, eff);
     this.renderHint(t, eff);
 
+    if (this.running && !done) this.updateMusic();
+
     if (done && !this.finished) {
       this.finished = true;
+      stopMusic(300);
       this.el.classList.add('finished');
       const summary = this.state.summary();
       if (summary.explodedTask !== null) this.onExploded(this.round.tasks[summary.explodedTask]);
@@ -372,12 +432,14 @@ export class Game {
           el.classList.toggle('expiring', left < BLINK_LAST_MS);
           this.renderFuse(task, view, t);
         } else el.classList.remove('expiring');
+        // The machine is under repair once the agent is there.
+        el.classList.toggle('fixing', t >= asg.arriveAt);
         const p = t < asg.arriveAt ? 0 : Math.min(1, (t - asg.arriveAt) / (asg.solvedAt - asg.arriveAt));
-        view.ring.style.strokeDashoffset = String(100 - p * 100);
+        view.progress.style.transform = `scaleX(${p})`;
       } else {
         // solved, expired, trapped or exploded: animate out, then remove.
         view.gone = true;
-        el.classList.remove('targetable', 'assigned', 'impatient', 'angry', 'expiring', 'doomed');
+        el.classList.remove('targetable', 'assigned', 'fixing', 'impatient', 'angry', 'expiring', 'doomed');
         const refused = status === 'expired' && task.kind === 'malicious';
         if (status === 'exploded') {
           el.classList.add('exploded');
@@ -385,25 +447,34 @@ export class Game {
         }
         el.classList.add(refused ? 'refused' : status);
         if (status === 'solved') {
-          view.ring.style.strokeDashoffset = '0';
+          view.progress.style.transform = 'scaleX(1)';
           this.onSolved(task, this.state.assignments.get(task.id)!);
         }
         if (refused) this.onRefused(task);
-        window.setTimeout(() => el.remove(), prefersReducedMotion() ? 150 : refused ? 1100 : 650);
+        window.setTimeout(() => el.remove(), prefersReducedMotion() ? 150 : refused ? 1100 : status === 'solved' ? 950 : 650);
       }
     }
   }
 
+  /**
+   * A problem is a broken machine. Difficulty shows in four ways at once: size (bigger = harder),
+   * the colored glow under it, the pips on its sign (1-3) and smoke (none / steam / black smoke).
+   */
   private createCard(task: Task): CardView {
+    if (task.kind === 'bug') this.bugsShown++;
     const level = complexityLevel(task.complexity);
+    const pips = task.kind === 'bug' ? { easy: 1, medium: 2, hard: 3 }[level] : 0;
     const el = h(
       'div',
       `card lvl-${level}${task.kind === 'malicious' ? ' mal' : ''}`,
       `<div class="prob">
          <div class="halo"></div>
-         <svg class="ring" viewBox="0 0 40 40" aria-hidden="true"><circle class="ring-track" cx="20" cy="20" r="18.5"/><circle class="ring-fill" cx="20" cy="20" r="18.5" pathLength="100"/></svg>
-         <div class="cube-scene" aria-hidden="true"><div class="cube"><i class="f f1"></i><i class="f f2"></i><i class="f f3"></i><i class="f f4"></i><i class="f f5"></i><i class="f f6"></i></div></div>
-         <span class="prob-icon">${problemIcon(task.name, task.icon)}</span>
+         <div class="machine" aria-hidden="true"><div class="machine-sprite"></div></div>
+         <div class="smoke" aria-hidden="true"><i></i><i></i><i></i></div>
+         <span class="prob-sign"><span class="prob-icon">${problemIcon(task.name, task.icon)}</span>${
+           pips ? `<span class="pips">${'<i class="on"></i>'.repeat(pips)}${'<i></i>'.repeat(3 - pips)}</span>` : ''
+         }</span>
+         <div class="work-bar" aria-hidden="true"><i></i></div>
        </div>
        ${task.kind === 'bug' ? '<div class="fuse" aria-hidden="true"><i></i></div>' : ''}
        <span class="chips mono"><span title="Distance">↕${task.distance}</span><span title="Complexity">⚙${task.complexity}</span></span>
@@ -412,7 +483,10 @@ export class Game {
     );
     el.dataset.k = String(task.id);
     el.setAttribute('role', 'button');
-    el.setAttribute('aria-label', `${task.name}, distance ${task.distance}, complexity ${task.complexity}`);
+    el.setAttribute('aria-label', `${task.name}, distance ${task.distance}, complexity ${task.complexity} (${task.kind === 'bug' ? level : 'malicious'})`);
+    const machW = this.machineWidth(task);
+    el.style.setProperty('--mach-w', `${machW}px`);
+    el.style.setProperty('--mach-h', `${Math.round(machW * MACHINE_RATIO)}px`);
     // Each problem floats and spins a little out of step with the others.
     el.style.setProperty('--phase', `${-((task.id * 0.37) % 1) * 3}s`);
     el.style.setProperty('--spin-phase', `${-((task.id * 0.61) % 1) * 8}s`);
@@ -420,7 +494,7 @@ export class Game {
     this.field.appendChild(el);
     const view: CardView = {
       el,
-      ring: el.querySelector<SVGCircleElement>('.ring-fill')!,
+      progress: el.querySelector<HTMLElement>('.work-bar i')!,
       eta: el.querySelector('.card-eta')!,
       fuse: el.querySelector('.fuse i'),
       gone: false,
@@ -456,6 +530,7 @@ export class Game {
       let pos = home;
       let view: 'front' | 'back' | 'side' = 'front';
       let left = false;
+      let workLeft = false;
       if (phase.kind === 'walking' || phase.kind === 'solving' || phase.kind === 'returning') {
         const target = this.spot(this.round.tasks[phase.task]);
         if (phase.kind === 'walking') {
@@ -467,6 +542,7 @@ export class Game {
           } else view = r.dy < 0 ? 'back' : 'front';
         } else if (phase.kind === 'solving') {
           pos = target;
+          workLeft = target.faceLeft;
         } else {
           const r = this.along(target, home, phase.progress);
           pos = r.pos;
@@ -489,6 +565,7 @@ export class Game {
       setMascotView(this.mascots[a], view, left);
       for (const k of ['walking', 'solving', 'returning', 'blocked', 'idle'] as const) agent.classList.toggle(k, phase.kind === k);
       agent.classList.toggle('moving', phase.kind === 'walking' || phase.kind === 'returning');
+      agent.classList.toggle('work-left', workLeft);
       agent.classList.toggle('selected', eff === a);
       agent.classList.toggle('away', phase.kind !== 'idle' && phase.kind !== 'blocked');
       agent.classList.toggle('near-top', pos.y - mascotH < 48);
@@ -500,6 +577,11 @@ export class Game {
         this.boredSaid[a] = true;
         this.say(a, line(member.id, 'bored'));
       } else if (!bored) this.boredSaid[a] = false;
+
+      const platform = this.platforms[a];
+      platform.classList.toggle('selected', eff === a);
+      platform.classList.toggle('away', phase.kind !== 'idle' && phase.kind !== 'blocked');
+      platform.classList.toggle('blocked', phase.kind === 'blocked');
 
       const slot = this.slots[a];
       slot.classList.toggle('selected', eff === a);
@@ -672,6 +754,7 @@ export class Game {
     const c = this.cardCenter(task);
     this.fxBurst(c.x, c.y, AGENTS[member.id].color, 14, 'solve');
     this.fxText(c.x, c.y - this.layout.cube * 0.5, '+1', 'plus');
+    playSound('solved', 0.8);
     this.combo = asg.solvedAt - this.lastSolveAt <= COMBO_MS ? this.combo + 1 : 1;
     this.lastSolveAt = asg.solvedAt;
     if (this.combo >= 2) {
@@ -686,6 +769,7 @@ export class Game {
   private onExploded(task: Task): void {
     const c = this.cardCenter(task);
     vibrate([250, 80, 400]);
+    window.setTimeout(() => playSound('game-over'), GAME_OVER_SOUND_DELAY_MS);
     this.restartClass(this.el, 'alarm');
     this.restartClass(this.arena, 'boom-shake');
     this.fxBurst(c.x, c.y, '#ff7a1a', 28, 'boom');
@@ -704,6 +788,32 @@ export class Game {
     this.fxBurst(c.x, c.y, '#3ee07a', 12, 'good');
     this.fxText(c.x, c.y - this.layout.cube * 0.6, '🛡️ Refused: good review!', 'good');
     vibrate(20);
+  }
+
+  // --- Sound ------------------------------------------------------------------
+
+  /** Calm music at the start; the fast track once the bugs come noticeably faster. */
+  private updateMusic(): void {
+    if (this.fastMusic) return;
+    const s = this.round.settings;
+    if (bugIntervalMs(s, this.bugsShown) <= s.startIntervalMs * FAST_MUSIC_AT) {
+      this.fastMusic = true;
+      playMusic('music-fast', 900);
+    }
+  }
+
+  private bindSoundButton(): void {
+    const btn = this.el.querySelector<HTMLButtonElement>('[data-sound]')!;
+    const show = () => {
+      btn.textContent = isMuted() ? '🔇' : '🔊';
+      btn.setAttribute('aria-label', isMuted() ? 'Sound off. Tap to turn it on.' : 'Sound on. Tap to turn it off.');
+      btn.setAttribute('aria-pressed', String(isMuted()));
+    };
+    show();
+    btn.addEventListener('click', () => {
+      setMuted(!isMuted());
+      show();
+    });
   }
 
   private bindInput(): void {

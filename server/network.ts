@@ -25,6 +25,9 @@ function scoreAddress(name: string, address: string): number {
   if (PHYSICAL_HINT.test(name)) score += 15;
   // Common Hyper-V / Docker default ranges that slip through with odd names.
   if (/^172\.(17|18|19)\./.test(address)) score -= 8;
+  // VirtualBox's default host-only range. Its adapter is often just called "Ethernet" on Windows,
+  // so the name filter above misses it; phones can never reach this address.
+  if (address.startsWith('192.168.56.')) score -= 40;
   return score;
 }
 
