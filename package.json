@@ -1,0 +1,30 @@
+{
+  "name": "air-dispatcher",
+  "version": "1.0.0",
+  "description": "Air Dispatcher - a booth game for JetBrains Air: dispatch AI agents to bugs, refuse malicious tasks.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "npm run build && npm run serve",
+    "build": "vite build",
+    "serve": "tsx server/main.ts",
+    "dev:server": "tsx watch server/main.ts --dev",
+    "dev:web": "vite",
+    "test": "tsx --test shared/rules.test.ts server/server.test.ts",
+    "typecheck": "tsc --noEmit",
+    "bots": "tsx server/bots.ts"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.6",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1"
+  }
+}

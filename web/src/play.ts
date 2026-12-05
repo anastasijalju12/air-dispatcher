@@ -1,0 +1,261 @@
+/** /play: home screen -> game -> result screen. */
+import './style.css';
+import { API_VERSION, NICKNAME_MAX, NICKNAME_MIN, normalizeNickname, type PublicConfig, type ScoreRequest } from '../../shared/contract';
+import { AGENTS, CLASSES, generateRound, generateTeam, sanitizeGameSettings, type Round } from '../../shared/rules';
+import { flushQueue, loadConfig, loadScreen, onQueuedResult, pendingCount, startQueueSync, submitScore, type SubmitOutcome } from './api';
+import { $, escapeHtml, h, randomId, randomSeed, seconds } from './dom';
+import { Game, type GameEnd } from './game';
+import { mascotEl } from './mascot';
+
+const NICK_KEY = 'air-dispatcher.nickname';
+const app = $('#app');
+
+let config: PublicConfig;
+let online = false;
+let seed = randomSeed();
+let game: Game | null = null;
+
+function storedNickname(): string {
+  try {
+    return localStorage.getItem(NICK_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveNickname(nick: string): void {
+  try {
+    localStorage.setItem(NICK_KEY, nick);
+  } catch {
+    /* ignore */
+  }
+}
+
+function roundSeed(): number {
+  return config.dailyChallenge && config.dailySeed !== null ? config.dailySeed : seed;
+}
+
+function teamHtml(): HTMLElement {
+  const wrap = h('div', 'team');
+  for (const member of generateTeam(roundSeed())) {
+    const info = AGENTS[member.id];
+    const cls = CLASSES[member.cls];
+    const card = h(
+      'div',
+      'team-card',
+      `<div class="team-mascot"></div>
+       <div class="team-name">${escapeHtml(info.name)}</div>
+       <div class="team-class">${cls.label}</div>
+       <div class="team-stats mono"><span>Walk ${cls.walk}</span><span>Solve ${cls.solve}</span></div>`,
+    );
+    card.style.setProperty('--agent', info.color);
+    card.querySelector('.team-mascot')!.appendChild(mascotEl(member.id, member.cls, 'idle-bob'));
+    wrap.appendChild(card);
+  }
+  return wrap;
+}
+
+// --- Home ---------------------------------------------------------------------
+
+async function showHome(): Promise<void> {
+  game?.destroy();
+  game = null;
+  document.body.classList.remove('in-game');
+  app.innerHTML = '';
+
+  const home = h(
+    'main',
+    'home',
+    `<header class="home-head">
+       <h1 class="logo">Air <span>Dispatcher</span></h1>
+       <p class="tagline">Dispatch the AI agents from JetBrains Air to the bugs and fix everything as fast as you can.</p>
+     </header>
+     <section class="panel team-panel">
+       <div class="team-head"><h2 data-team-title></h2><button type="button" class="btn ghost small" data-reroll>Draw other agents</button></div>
+       <div data-team></div>
+     </section>
+     <form class="panel start-form" novalidate>
+       <label for="nick">Your nickname</label>
+       <input id="nick" name="nick" autocomplete="nickname" maxlength="${NICKNAME_MAX}" placeholder="e.g. NullPointer" enterkeyhint="go" />
+       <p class="form-error" data-nick-error></p>
+       <button class="btn primary big" type="submit">Start</button>
+       <p class="pending" data-pending></p>
+     </form>
+     <section class="panel how">
+       <h2>How to play</h2>
+       <ol>
+         <li>Tap an agent at the bottom, then a bug. Or drag the agent onto the bug.</li>
+         <li>Light weight agents walk fast but solve slowly. Heavy weight agents walk slowly but solve fast.</li>
+         <li>When an agent is selected, every bug shows how long it would take them.</li>
+         <li>Your score is the time until the last bug is solved. Less is better.</li>
+         <li class="warn">Watch out for malicious tasks: do not assign them, or you will block the agent.</li>
+       </ol>
+     </section>
+     <section class="panel top5">
+       <h2>Today's top 5</h2>
+       <div data-top5><p class="muted">Loading…</p></div>
+     </section>
+     <footer class="home-foot muted" data-event></footer>`,
+  );
+  app.appendChild(home);
+
+  const nick = $<HTMLInputElement>('#nick', home);
+  nick.value = storedNickname();
+
+  const renderTeam = () => {
+    $('[data-team]', home).replaceChildren(teamHtml());
+    $('[data-team-title]', home).textContent = config.dailyChallenge ? 'Daily challenge: same team for everyone' : 'Your team, drawn at random';
+    $('[data-reroll]', home).hidden = config.dailyChallenge;
+    $('[data-event]', home).textContent = online ? config.eventName : `${config.eventName} · offline mode: the game works, results are sent later`;
+    const pending = pendingCount();
+    $('[data-pending]', home).textContent = pending
+      ? `${pending} result${pending > 1 ? 's' : ''} waiting to be sent to the booth.`
+      : '';
+  };
+
+  ({ config, online } = await loadConfig());
+  renderTeam();
+
+  $('[data-reroll]', home).addEventListener('click', () => {
+    seed = randomSeed();
+    renderTeam();
+  });
+
+  $<HTMLFormElement>('.start-form', home).addEventListener('submit', (e) => {
+    e.preventDefault();
+    const value = normalizeNickname(nick.value);
+    const len = [...value].length;
+    const err = $('[data-nick-error]', home);
+    if (len < NICKNAME_MIN || len > NICKNAME_MAX) {
+      err.textContent = `Enter a nickname with ${NICKNAME_MIN} to ${NICKNAME_MAX} characters.`;
+      nick.focus();
+      return;
+    }
+    err.textContent = '';
+    saveNickname(value);
+    nick.blur();
+    startGame(value);
+  });
+
+  void renderTop5(home);
+}
+
+async function renderTop5(home: HTMLElement): Promise<void> {
+  const box = $('[data-top5]', home);
+  try {
+    const data = await loadScreen();
+    if (!data.leaderboard.length) {
+      box.innerHTML = `<p class="muted">No results yet today. Be the first!</p>`;
+      return;
+    }
+    box.innerHTML = `<ol class="mini-board">${data.leaderboard
+      .slice(0, 5)
+      .map((e) => `<li><span class="nick">${escapeHtml(e.nickname)}</span><span class="mono">${seconds(e.timeMs)} s</span></li>`)
+      .join('')}</ol>`;
+  } catch {
+    box.innerHTML = `<p class="muted">The leaderboard is not available right now. The game works without it.</p>`;
+  }
+}
+
+// --- Game -----------------------------------------------------------------------
+
+function startGame(nickname: string): void {
+  const settings = sanitizeGameSettings(config);
+  const usedSeed = roundSeed();
+  const round = generateRound(usedSeed, settings);
+  const roundId = randomId();
+  app.innerHTML = '';
+  document.body.classList.add('in-game');
+  window.scrollTo(0, 0);
+  game = new Game(app, round, (end) => {
+    game?.destroy();
+    game = null;
+    document.body.classList.remove('in-game');
+    const req: ScoreRequest = {
+      apiVersion: API_VERSION,
+      roundId,
+      nickname,
+      seed: usedSeed,
+      settings,
+      dailyChallenge: config.dailyChallenge,
+      moves: end.state.moves,
+      clientTimeMs: end.summary.timeMs,
+    };
+    showResult(round, end, req);
+  });
+  game.start();
+}
+
+// --- Result -----------------------------------------------------------------------
+
+function outcomeHtml(outcome: SubmitOutcome | null): string {
+  if (!outcome) return `<p class="muted">Sending your result to the booth…</p>`;
+  if (outcome.status === 'queued') {
+    return `<p class="warn-box">No connection to the booth. Your result is saved and will be sent as soon as the connection is back.</p>`;
+  }
+  if (outcome.status === 'rejected') return `<p class="error-box">${escapeHtml(outcome.error)}</p>`;
+  const r = outcome.result;
+  const parts = [`<p class="rank"><b>${r.rank}.</b> place of ${r.players} player${r.players === 1 ? '' : 's'} today</p>`];
+  if (r.personalBest) parts.push(`<p class="pb">New personal best!</p>`);
+  if (r.rank === 1) parts.push(`<p class="prize">You are first! Come to the booth for your prize: <b>${escapeHtml(config.prize)}</b></p>`);
+  return parts.join('');
+}
+
+function showResult(round: Round, end: GameEnd, req: ScoreRequest): void {
+  app.innerHTML = '';
+  const { summary } = end;
+  const totalBad = summary.maliciousIgnored + summary.maliciousTrapped;
+  const view = h(
+    'main',
+    'result',
+    `<section class="result-head">
+       <p class="muted">Your time</p>
+       <p class="big-time mono">${seconds(summary.timeMs)}<small> s</small></p>
+       <div class="outcome" data-outcome>${outcomeHtml(null)}</div>
+     </section>
+     <section class="panel">
+       <h2>Your team</h2>
+       <div class="result-team">${round.team
+         .map((m, i) => `<div class="result-agent" data-i="${i}" style="--agent:${AGENTS[m.id].color}"><div class="ra-mascot"></div><div><b>${escapeHtml(AGENTS[m.id].name)}</b><span>${CLASSES[m.cls].label}</span><span class="mono">${summary.solvedBy[i]} solved</span></div></div>`)
+         .join('')}</div>
+       <p class="malicious-stats">${
+         totalBad === 0
+           ? 'No malicious tasks showed up this round.'
+           : `Malicious tasks: <b class="ok">${summary.maliciousIgnored} ignored correctly</b>, <b class="${summary.maliciousTrapped ? 'bad' : 'ok'}">${summary.maliciousTrapped} fell for it</b>.`
+       }</p>
+     </section>
+     <section class="panel tip">
+       <p><b>Tip:</b> give far, easy bugs to the light weight agent, and near, hard bugs to the heavy weight agent.</p>
+     </section>
+     <section class="panel cta">
+       <h2>This is how JetBrains Air works</h2>
+       <p>In Air, several AI agents (Codex, Claude Agent, Junie, GitHub Copilot…) work in parallel. You decide who works on which task and <b>review their work</b>, just like you refused the malicious tasks in this game.</p>
+       <p>You can try Junie Lite for free, and students get JetBrains IDEs for free.</p>
+     </section>
+     <button class="btn primary big" type="button" data-again>Play again</button>`,
+  );
+  app.appendChild(view);
+  view.querySelectorAll<HTMLElement>('.result-agent').forEach((el) => {
+    const m = round.team[Number(el.dataset.i)];
+    el.querySelector('.ra-mascot')!.appendChild(mascotEl(m.id, m.cls, 'idle-bob'));
+  });
+  $('[data-again]', view).addEventListener('click', () => {
+    if (!config.dailyChallenge) seed = randomSeed();
+    void showHome();
+  });
+
+  const outcomeEl = $('[data-outcome]', view);
+  const unsubscribe = onQueuedResult((roundId, outcome) => {
+    if (roundId === req.roundId && outcomeEl.isConnected) outcomeEl.innerHTML = outcomeHtml(outcome);
+  });
+  void submitScore(req).then((outcome) => {
+    if (outcomeEl.isConnected) outcomeEl.innerHTML = outcomeHtml(outcome);
+    if (outcome.status !== 'queued') unsubscribe();
+  });
+}
+
+// --- Boot -------------------------------------------------------------------------
+
+startQueueSync();
+void flushQueue();
+void showHome();
