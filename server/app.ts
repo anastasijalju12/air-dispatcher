@@ -25,6 +25,18 @@ import {
 } from '../shared/contract';
 import { isValidSeed, sameGameSettings, sanitizeGameSettings, verifyRound } from '../shared/rules';
 import { checkNickname } from './moderation';
+import {
+  AdminLockout,
+  DEFAULT_LOCKOUT,
+  DEFAULT_SCORE_LIMIT,
+  isLoopback,
+  normalizeIp,
+  pinMatches,
+  ScoreLimiter,
+  type Clock,
+  type LockoutOptions,
+  type ScoreLimitOptions,
+} from './limits';
 import { cleanSettings, EventStore } from './store';
 
 export interface AppOptions {
@@ -36,6 +48,11 @@ export interface AppOptions {
   publicUrl: string;
   /** Base URL for the play page if different (vite dev server). */
   playBaseUrl?: string;
+  /** Requests from this laptop itself (127.0.0.1) skip the rate limits. Default true. */
+  trustLoopback?: boolean;
+  lockout?: LockoutOptions;
+  scoreLimit?: ScoreLimitOptions;
+  now?: Clock;
 }
 
 export interface App {
@@ -103,6 +120,11 @@ export function createApp(options: AppOptions): App {
   const store = new EventStore(options.dataDir);
   const playUrl = `${(options.playBaseUrl ?? options.publicUrl).replace(/\/$/, '')}/play`;
   let qrSvg: string | null = null;
+  const now = options.now ?? Date.now;
+  const lockout = new AdminLockout(options.lockout ?? DEFAULT_LOCKOUT, now);
+  const scoreLimiter = new ScoreLimiter(options.scoreLimit ?? DEFAULT_SCORE_LIMIT, now);
+  const trusted = (ip: string) => (options.trustLoopback ?? true) && isLoopback(ip);
+  const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60000));
 
   function publicConfig(): PublicConfig {
     const s = store.settings;
@@ -132,7 +154,7 @@ export function createApp(options: AppOptions): App {
     };
   }
 
-  function handleScore(body: unknown): ScoreAccepted {
+  function handleScore(body: unknown, ip: string): ScoreAccepted {
     const req = body as Partial<ScoreRequest> | null;
     if (!req || typeof req !== 'object') throw new HttpError(400, 'bad-request', 'Missing round data.');
     if (req.apiVersion !== API_VERSION) throw new HttpError(409, 'old-version', OLD_VERSION_MESSAGE);
@@ -141,6 +163,14 @@ export function createApp(options: AppOptions): App {
     // The same round is never counted twice: answer with the stored result.
     const existing = store.scores.get(req.roundId);
     if (existing) return placement(existing, true);
+
+    // Anti-spam: a few results back to back are fine (offline queue), then one per ~20 s.
+    if (!trusted(ip)) {
+      const waitMs = scoreLimiter.take(ip);
+      if (waitMs > 0) {
+        throw new HttpError(429, 'rate-limited', `Too many results from this device. Trying again in ${Math.ceil(waitMs / 1000)} s.`);
+      }
+    }
 
     const nick = checkNickname(req.nickname);
     if (!nick.ok) throw new HttpError(422, 'nickname', nick.error);
@@ -203,9 +233,23 @@ export function createApp(options: AppOptions): App {
     };
   }
 
-  function handleAdmin(req: http.IncomingMessage, body: unknown): AdminState {
-    const pin = req.headers[ADMIN_PIN_HEADER];
-    if (pin !== options.adminPin) throw new HttpError(401, 'unauthorized', 'Wrong PIN.');
+  function handleAdmin(req: http.IncomingMessage, body: unknown, ip: string): AdminState {
+    const isTrusted = trusted(ip);
+    if (!isTrusted) {
+      const status = lockout.check(ip);
+      if (status.locked) {
+        throw new HttpError(429, 'rate-limited', `Too many wrong PINs. Try again in ${minutes(status.retryInMs)} min.`);
+      }
+    }
+    if (!pinMatches(req.headers[ADMIN_PIN_HEADER], options.adminPin)) {
+      if (isTrusted) throw new HttpError(401, 'unauthorized', 'Wrong PIN.');
+      const status = lockout.fail(ip);
+      if (status.locked) {
+        throw new HttpError(429, 'rate-limited', `Too many wrong PINs. Admin is locked for ${minutes(status.retryInMs)} min.`);
+      }
+      throw new HttpError(401, 'unauthorized', `Wrong PIN. ${status.attemptsLeft} attempt${status.attemptsLeft === 1 ? '' : 's'} left.`);
+    }
+    if (!isTrusted) lockout.succeed(ip);
     const cmd = body as AdminCommand | null;
     if (!cmd || typeof cmd !== 'object') throw new HttpError(400, 'bad-request', 'Missing command.');
     switch (cmd.cmd) {
@@ -264,6 +308,7 @@ export function createApp(options: AppOptions): App {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const route = `${req.method} ${url.pathname}`;
+    const ip = normalizeIp(req.socket.remoteAddress);
     try {
       switch (route) {
         case 'GET /api/config':
@@ -271,9 +316,9 @@ export function createApp(options: AppOptions): App {
         case 'GET /api/screen':
           return sendJson(res, 200, screenData());
         case 'POST /api/score':
-          return sendJson(res, 200, handleScore(await readJson(req)));
+          return sendJson(res, 200, handleScore(await readJson(req), ip));
         case 'POST /api/admin':
-          return sendJson(res, 200, handleAdmin(req, await readJson(req)));
+          return sendJson(res, 200, handleAdmin(req, await readJson(req), ip));
         case 'GET /api/qr.svg': {
           qrSvg ??= await QRCode.toString(playUrl, {
             type: 'svg',

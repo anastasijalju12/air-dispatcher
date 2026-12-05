@@ -8,6 +8,7 @@ import { createApp, type App } from './app';
 import { checkNickname } from './moderation';
 import { listLanAddresses } from './network';
 import { runBots } from './bots';
+import { AdminLockout, DEFAULT_LOCKOUT, DEFAULT_SCORE_LIMIT, pinMatches, ScoreLimiter } from './limits';
 import { API_VERSION, type AdminState, type PublicConfig, type ScoreRequest, type ScoreResponse, type ScreenData } from '../shared/contract';
 import { generateRound, sanitizeGameSettings, type Move } from '../shared/rules';
 import { playGreedy } from '../shared/bot';
@@ -216,4 +217,82 @@ test('LAN address picker skips virtual adapters', () => {
   });
   assert.equal(list[0].address, '192.168.1.23');
   assert.equal(list.length, 1);
+});
+
+// --- Abuse protection -------------------------------------------------------------
+
+test('admin lockout: 5 wrong PINs lock the IP, even the right PIN is refused until it expires', () => {
+  let now = 1_000_000;
+  const lock = new AdminLockout(DEFAULT_LOCKOUT, () => now);
+  for (let i = 0; i < 4; i++) assert.equal(lock.fail('10.0.0.5').locked, false);
+  const fifth = lock.fail('10.0.0.5');
+  assert.equal(fifth.locked, true);
+  assert.equal(lock.check('10.0.0.5').locked, true);
+  assert.equal(lock.check('10.0.0.6').locked, false, 'other devices are not affected');
+  now += DEFAULT_LOCKOUT.lockMs;
+  assert.equal(lock.check('10.0.0.5').locked, false, 'lock expires');
+});
+
+test('admin lockout: many wrong PINs from changing IPs lock everyone (global cap)', () => {
+  const lock = new AdminLockout(DEFAULT_LOCKOUT, () => 5_000_000);
+  for (let i = 0; i < DEFAULT_LOCKOUT.globalMaxFailures; i++) lock.fail(`10.0.1.${i}`);
+  assert.equal(lock.check('10.0.9.9').locked, true);
+});
+
+test('score limiter: burst of 3, then one more every 20 s', () => {
+  let now = 0;
+  const lim = new ScoreLimiter(DEFAULT_SCORE_LIMIT, () => now);
+  assert.equal(lim.take('a'), 0);
+  assert.equal(lim.take('a'), 0);
+  assert.equal(lim.take('a'), 0);
+  assert.ok(lim.take('a') > 0);
+  assert.equal(lim.take('b'), 0, 'other devices have their own limit');
+  now += DEFAULT_SCORE_LIMIT.refillMs;
+  assert.equal(lim.take('a'), 0);
+  assert.ok(lim.take('a') > 0);
+});
+
+test('PIN comparison is exact', () => {
+  assert.equal(pinMatches('2031', '2031'), true);
+  assert.equal(pinMatches('2030', '2031'), false);
+  assert.equal(pinMatches('20311', '2031'), false);
+  assert.equal(pinMatches(undefined, '2031'), false);
+});
+
+test('over HTTP: wrong PINs lock the admin and extra results are rate limited (untrusted client)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'air-dispatcher-limits-'));
+  const strict = createApp({ dataDir: dir, staticDir: dir, adminPin: '482913', publicUrl: 'http://127.0.0.1:1', trustLoopback: false });
+  await new Promise<void>((resolve) => strict.server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(strict.server.address() as AddressInfo).port}`;
+  const send = async (path_: string, body: unknown, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${url}${path_}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    return { status: res.status, data: (await res.json()) as ScoreResponse };
+  };
+  try {
+    const first = await send('/api/admin', { cmd: 'state' }, { 'x-admin-pin': '000000' });
+    assert.equal(first.status, 401);
+    if (!first.data.ok) assert.match(first.data.error, /4 attempts left/);
+    for (let i = 0; i < 4; i++) await send('/api/admin', { cmd: 'state' }, { 'x-admin-pin': '000000' });
+    const locked = await send('/api/admin', { cmd: 'state' }, { 'x-admin-pin': '482913' });
+    assert.equal(locked.status, 429, 'right PIN is refused while locked');
+    if (!locked.data.ok) assert.equal(locked.data.code, 'rate-limited');
+
+    const cfg = (await (await fetch(`${url}/api/config`)).json()) as PublicConfig;
+    const settings = sanitizeGameSettings(cfg);
+    const make = (seed: number): ScoreRequest => ({
+      apiVersion: API_VERSION, roundId: `limit-${seed}-${Date.now()}`, nickname: 'Spammer', seed, settings,
+      dailyChallenge: false, moves: playGreedy(generateRound(seed, settings), { seed }).moves, clientTimeMs: 0,
+    });
+    const reqs = [1, 2, 3, 4].map(make);
+    for (const r of reqs.slice(0, 3)) assert.equal((await send('/api/score', r)).status, 200);
+    const fourth = await send('/api/score', reqs[3]);
+    assert.equal(fourth.status, 429);
+    if (!fourth.data.ok) assert.equal(fourth.data.code, 'rate-limited');
+    const again = await send('/api/score', reqs[0]);
+    assert.equal(again.status, 200, 'resending an accepted round is never rate limited');
+    if (again.data.ok) assert.equal(again.data.duplicate, true);
+  } finally {
+    await new Promise<void>((resolve) => strict.server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

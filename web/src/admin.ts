@@ -36,9 +36,9 @@ function showLogin(message = ''): void {
 async function run(cmd: AdminCommand): Promise<boolean> {
   const res = await adminCommand(pin, cmd);
   if (!res.ok) {
-    if (res.code === 'unauthorized') {
+    if (res.code === 'unauthorized' || (res.code === 'rate-limited' && !document.querySelector('.admin-main'))) {
       sessionStorage.removeItem(PIN_KEY);
-      showLogin('Wrong PIN.');
+      showLogin(res.error);
     } else {
       flash(res.error, true);
     }

@@ -29,7 +29,8 @@ Posetilac skenira QR kod, za 1–2 minuta na svom telefonu rasporedi tri AI agen
 
    Prvi put se instaliraju zavisnosti (treba internet), a posle toga igra radi i bez interneta.
 2. Otvara se **veliki ekran** (`/screen`) sa QR kodom. Prebaci ga preko celog ekrana (F11).
-3. U konzoli piše adresa za admin stranicu: `http://localhost:8080/admin`, **PIN 2031**.
+3. **Postavi svoj admin PIN** (bar 6 cifara): u folderu projekta napravi fajl `admin-pin.txt` i upiši PIN u prvi red, pa ponovo pokreni start skriptu. Podrazumevani PIN `2031` piše u dokumentaciji, pa ga svako može znati; dok se on koristi, konzola prikazuje upozorenje.
+   Admin stranica je na `http://localhost:8080/admin`.
 4. **Pre početka dana u adminu klikni „New day“** (dva puta, drugi klik je potvrda). Stara rang-lista se arhivira (ne briše se), a nova kreće od nule.
 5. U adminu po želji podesi naziv događaja, nagradu, broj bagova, razmak između bagova, broj zlonamernih zadataka i **izazov dana** (svi dobijaju isti tim i iste zadatke, pa je rang-lista potpuno fer).
 
@@ -50,7 +51,7 @@ Rezultati se čuvaju u `data/events.jsonl`. Ako se laptop ugasi ili server padne
 |---|---|---|
 | `PORT` | `8080` | port servera |
 | `HOST_IP` | automatski | IP adresa za QR kod, ako automatski izbor nije dobar |
-| `ADMIN_PIN` | `2031` | PIN za admin stranicu |
+| `ADMIN_PIN` | `admin-pin.txt`, pa `2031` | PIN za admin stranicu (ima prednost nad fajlom `admin-pin.txt`) |
 | `DATA_DIR` | `./data` | folder sa dnevnikom događaja |
 | `NO_OPEN` | – | `1` = ne otvaraj veliki ekran u browseru |
 
@@ -81,7 +82,6 @@ npm run dev:web      # razvoj, terminal 2: Vite (port 5173, proxy /api -> 8080)
 npm test             # testovi pravila i servera
 npm run typecheck    # provera tipova (TypeScript)
 npm run bots         # 50 botova na http://localhost:8080 (svaki peti vara)
-npm run bots -- 20 http://192.168.1.23:8080
 ```
 
 ---
@@ -132,10 +132,25 @@ start.bat, start.command, start.sh
 
 ---
 
+## Bezbednost
+
+| Pretnja | Zaštita |
+|---|---|
+| Lažno vreme | telefon šalje poteze, ne vreme; server ponovo odigra rundu i sam izračuna vreme |
+| Isti rezultat poslat više puta | jedinstveni ID runde, server ga broji jednom |
+| Pogađanje admin PIN-a | posle **5 pogrešnih PIN-ova** uređaj je zaključan **5 minuta** (i tačan PIN se tada odbija); posle 30 pogrešnih sa bilo kog uređaja u 15 minuta, admin je zaključan za sve osim za sam laptop; PIN se poredi u konstantnom vremenu |
+| Podrazumevani PIN | upozorenje u konzoli dok se koristi `2031`; PIN se menja preko `admin-pin.txt` ili `ADMIN_PIN` |
+| Zatrpavanje rang-liste | najviše **3 rezultata zaredom po uređaju, pa jedan na 20 s** (runda ionako traje bar ~30 s); telefon koji udari u ograničenje zadrži rezultat i pošalje ga sam malo kasnije |
+| XSS preko nadimka | nadimci se uvek escape-uju; server odbija `<` i `>` |
+| Nepristojni nadimci | filter reči (engleski i srpski) + dugme „Remove“ u adminu |
+
+Zahtevi sa samog laptopa (`localhost`) nemaju ograničenja: laptop na štandu je pouzdan, osoblje se ne može zaključati sa njega, a botovi za test opterećenja rade. Zato se `npm run bots` pokreće na laptopu sa serverom. Zaključavanja se drže u memoriji i nestaju posle restarta servera.
+
 ## Poznata ograničenja
 
 - **Nema PWA instalacije**: service worker i „Add to Home Screen“ kao aplikacija traže `https`, a igra radi preko `http` na lokalnoj mreži. Igra radi u browseru odmah posle skeniranja, pa to nije problem.
 - **iOS ne vibrira** iz browsera (Safari nema Vibration API). Blokada agenta se zato prikazuje i vizuelno (crveni bljesak, katanac).
 - **Seed se može naučiti napamet**: ko zna seed, zna raspored. Zato postoji **izazov dana**, gde svi igraju istu rundu i niko nema prednost osim znanja i brzine.
-- Provera na serveru garantuje da su potezi mogući, ali ne može da dokaže da ih je odigrao čovek (bot sa savršenim potezima bi prošao). Za booth igru to je prihvatljivo.
+- Provera na serveru garantuje da su potezi mogući, ali ne može da dokaže da ih je odigrao čovek (bot sa savršenim potezima bi prošao). Ograničenje broja rezultata to usporava, a admin može da ukloni sumnjive rezultate.
+- Sve ide preko `http`, pa PIN putuje nešifrovan kroz Wi-Fi. Zato koristi sopstveni ruter ili hotspot **sa šifrom**, ne otvorenu mrežu.
 - Fontovi (Inter, JetBrains Mono, Sora) se učitavaju sa Google Fonts. Bez interneta se koriste sistemski fontovi.

@@ -29,6 +29,7 @@ Read `README.md` for what the game is and how it is built. These rules are not o
 | Event log | `server/store.ts` |
 | LAN address choice | `server/network.ts` |
 | Nickname filter | `server/moderation.ts` |
+| Admin lockout, score rate limit, PIN compare | `server/limits.ts` |
 | Game screen | `web/src/game.ts` |
 | Mascots | `web/src/mascot.ts` |
 | Home + result screens | `web/src/play.ts` |

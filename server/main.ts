@@ -10,6 +10,7 @@
  *   DATA_DIR   (default ./data)
  *   NO_OPEN=1  do not open the big screen in the browser
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +21,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dev = process.argv.includes('--dev');
 const port = Number(process.env.PORT) || 8080;
 const devWebPort = Number(process.env.DEV_WEB_PORT) || 5173;
-const adminPin = process.env.ADMIN_PIN?.trim() || '2031';
+/** PIN: ADMIN_PIN, else the first line of admin-pin.txt next to package.json, else the default 2031. */
+function readPinFile(): string {
+  try {
+    return fs.readFileSync(path.join(root, 'admin-pin.txt'), 'utf8').split('\n')[0].trim(); // trim() also drops a Windows '\r'
+  } catch {
+    return '';
+  }
+}
+const adminPin = process.env.ADMIN_PIN?.trim() || readPinFile() || '2031';
+const defaultPin = adminPin === '2031';
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(root, 'data'));
 
 const { host, alternatives, manual } = pickHost();
@@ -60,7 +70,7 @@ app.server.listen(port, '0.0.0.0', () => {
   console.log(`  Big screen (this laptop): ${local}/screen`);
   console.log(`  Phones (QR code):         ${publicUrl}/play`);
   console.log(`  Play on this laptop:      ${local}/play`);
-  console.log(`  Admin:                    ${local}/admin   (PIN ${adminPin === '2031' ? '2031' : 'from ADMIN_PIN'})`);
+  console.log(`  Admin:                    ${local}/admin   (PIN ${defaultPin ? '2031' : 'from ADMIN_PIN / admin-pin.txt'})`);
   if (manual) console.log(`  (address set manually with HOST_IP)`);
   if (alternatives.length) {
     console.log(`\n  Other network addresses, if phones cannot open the page:`);
@@ -68,6 +78,15 @@ app.server.listen(port, '0.0.0.0', () => {
     console.log(`  To force one: set HOST_IP=<address> before starting.`);
   }
   if (host === 'localhost') console.log(`\n  WARNING: no network found. Connect the laptop to Wi-Fi or a hotspot and restart.`);
+  if (defaultPin) {
+    console.log(`\n  !!! WARNING: the admin PIN is the default one (2031), which is written in the docs.`);
+    console.log(`  !!! Anyone on this Wi-Fi who knows it can change settings and delete results.`);
+    console.log(`  !!! Set your own PIN (at least 6 digits), then restart the server:`);
+    console.log(`  !!!   easiest: create the file ${path.join(root, 'admin-pin.txt')} with the PIN in it`);
+    console.log(`  !!!   or:      set ADMIN_PIN=482913 && start.bat   (Mac/Linux: ADMIN_PIN=482913 ./start.sh)`);
+  } else if (adminPin.length < 6) {
+    console.log(`\n  WARNING: the admin PIN is short (${adminPin.length} characters). Use at least 6.`);
+  }
   console.log(`\n  Event log: ${app.store.file}`);
   if (app.store.skippedLines) console.log(`  (skipped ${app.store.skippedLines} damaged line(s) in the log)`);
   console.log(`${line}\n  Press Ctrl+C to stop.\n`);

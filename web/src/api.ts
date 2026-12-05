@@ -112,7 +112,8 @@ export async function adminCommand(pin: string, cmd: AdminCommand): Promise<Admi
 export type SubmitOutcome =
   | { status: 'accepted'; result: ScoreAccepted }
   | { status: 'rejected'; error: string }
-  | { status: 'queued' };
+  /** Kept on the phone and retried later: no connection, or the booth asked to slow down. */
+  | { status: 'queued'; reason: 'offline' | 'rate-limited' };
 
 function readQueue(): ScoreRequest[] {
   return readStorage<ScoreRequest[]>(QUEUE_KEY, []);
@@ -130,9 +131,10 @@ async function sendOne(req: ScoreRequest): Promise<SubmitOutcome> {
   try {
     const { data } = await postJson<ScoreResponse>('/api/score', req);
     if (data.ok) return { status: 'accepted', result: data };
+    if (data.code === 'rate-limited') return { status: 'queued', reason: 'rate-limited' };
     return { status: 'rejected', error: data.error };
   } catch {
-    return { status: 'queued' };
+    return { status: 'queued', reason: 'offline' };
   }
 }
 
