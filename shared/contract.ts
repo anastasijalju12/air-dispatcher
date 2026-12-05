@@ -4,7 +4,7 @@
  */
 import type { AgentClass, AgentId, GameSettings, Move } from './rules';
 
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 export const ADMIN_PIN_HEADER = 'x-admin-pin';
 
@@ -18,6 +18,7 @@ export type ErrorCode =
   | 'nickname'
   | 'invalid-round'
   | 'unauthorized'
+  | 'rate-limited'
   | 'not-found'
   | 'server';
 

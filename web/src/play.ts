@@ -190,6 +190,9 @@ function startGame(nickname: string): void {
 
 function outcomeHtml(outcome: SubmitOutcome | null): string {
   if (!outcome) return `<p class="muted">Sending your result to the booth…</p>`;
+  if (outcome.status === 'queued' && outcome.reason === 'rate-limited') {
+    return `<p class="warn-box">Your result is saved and will be sent to the booth in a few seconds.</p>`;
+  }
   if (outcome.status === 'queued') {
     return `<p class="warn-box">No connection to the booth. Your result is saved and will be sent as soon as the connection is back.</p>`;
   }
