@@ -11,8 +11,8 @@
   --accent2: #8b3dff;
   --accent-grad: linear-gradient(120deg, #ff318c 0%, #c13cff 55%, #7b3cff 100%);
   --easy: #3ddc84;
-  --medium: #ffa53d;
-  --hard: #ff4d5e;
+  --medium: #ffd43b;
+  --hard: #ff8a1f;
   --danger: #ff3b4f;
   --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-head: 'Sora', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -245,51 +245,58 @@ label {
   width: 100%;
   height: 100%;
   position: relative;
+  --sx: 1;
+  --sy: 1;
 }
 
-.mascot-svg {
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  display: block;
-}
-
-.mascot .v {
-  display: none;
-}
-
-.mascot[data-view='front'] .v-front,
-.mascot[data-view='back'] .v-back,
-.mascot[data-view='side'] .v-side {
-  display: inline;
-}
-
-.mascot.face-left .mascot-svg {
-  transform: scaleX(-1);
-}
-
-.mascot .limb {
-  transform-box: fill-box;
-  transform-origin: 50% 8%;
-}
-
+/* Sprite sheet: 4 columns (step frames) x 4 rows (front, back, right, left). */
 .mascot .bot {
-  transform-box: fill-box;
+  position: absolute;
+  inset: 0;
   transform-origin: 50% 100%;
 }
 
-.moving .mascot .leg-a,
-.parade-bot .leg-a,
-.moving .mascot .arm-b,
-.parade-bot .arm-b {
-  animation: swing var(--step, 0.42s) ease-in-out infinite alternate;
+.mascot .sprite {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  height: 100%;
+  aspect-ratio: 1;
+  transform: translateX(-50%) scale(var(--sx), var(--sy));
+  transform-origin: 50% 100%;
+  background-repeat: no-repeat;
+  background-size: 400% 400%;
+  background-position: 0% 0%;
 }
 
-.moving .mascot .leg-b,
-.parade-bot .leg-b,
-.moving .mascot .arm-a,
-.parade-bot .arm-a {
-  animation: swing var(--step, 0.42s) ease-in-out infinite alternate-reverse;
+.mascot[data-view='back'] .sprite {
+  background-position-y: 33.333%;
+}
+
+.mascot[data-view='side'] .sprite {
+  background-position-y: 66.667%;
+}
+
+.mascot[data-view='side'].face-left .sprite {
+  background-position-y: 100%;
+}
+
+.mascot-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  width: calc(62% * var(--sx));
+  height: 8%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: #000;
+  opacity: 0.35;
+  filter: blur(1px);
+}
+
+.moving .mascot .sprite,
+.parade-bot .sprite {
+  animation: walk-frames calc(var(--step, 0.42s) * 2) step-end infinite;
 }
 
 .moving .mascot .bot,
@@ -297,36 +304,43 @@ label {
   animation: bob calc(var(--step, 0.42s) / 2) ease-in-out infinite alternate;
 }
 
-.cls-light {
-  --step: 0.28s;
+/* Each agent has its own build: the sprinter is small and slim, the deep thinker big and wide. */
+.mascot.agent-junie {
+  --sx: 0.84;
+  --sy: 0.88;
 }
 
-.cls-balanced {
-  --step: 0.4s;
+.mascot.agent-gemini {
+  --sx: 0.94;
+  --sy: 0.96;
 }
 
-.cls-heavy {
-  --step: 0.55s;
+.mascot.agent-claude {
+  --sx: 1.16;
+  --sy: 1.08;
 }
 
 .solving .mascot .bot {
   animation: sway 1.1s ease-in-out infinite;
 }
 
-.solving .mascot .arm-a {
-  animation: tinker 0.35s ease-in-out infinite alternate;
-}
-
 .idle-bob .bot {
   animation: breathe 2.6s ease-in-out infinite;
 }
 
-@keyframes swing {
-  from {
-    transform: rotate(-24deg);
+@keyframes walk-frames {
+  0% {
+    background-position-x: 0%;
   }
-  to {
-    transform: rotate(24deg);
+  25% {
+    background-position-x: 33.333%;
+  }
+  50% {
+    background-position-x: 66.667%;
+  }
+  75%,
+  100% {
+    background-position-x: 100%;
   }
 }
 
@@ -346,15 +360,6 @@ label {
   }
   50% {
     transform: rotate(5deg);
-  }
-}
-
-@keyframes tinker {
-  from {
-    transform: rotate(-40deg);
-  }
-  to {
-    transform: rotate(-80deg);
   }
 }
 
@@ -532,8 +537,9 @@ body.in-game {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  box-shadow: inset 0 0 0 4px var(--danger), inset 0 0 80px rgba(255, 59, 79, 0.45);
-  animation: alarm 0.9s ease-out forwards;
+  box-shadow: inset 0 0 0 6px var(--danger), inset 0 0 110px rgba(255, 59, 79, 0.55);
+  opacity: 0;
+  animation: alarm 0.5s ease-out 3;
 }
 
 @keyframes alarm {
@@ -627,26 +633,23 @@ body.in-game {
   }
 }
 
-/* Task cards */
+/* Task cards: a transparent cube spinning slowly inside a glowing ring, floating gently.
+   Color by difficulty: green = easy, yellow = medium, orange = hard.
+   Malicious tasks: a blinking red cube. */
 
 .card {
   position: absolute;
   width: var(--card-w, 84px);
   height: var(--card-h, 66px);
-  border-radius: 12px;
-  background: rgba(22, 22, 38, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 6px 5px 4px;
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
-  gap: 3px;
+  align-items: center;
   cursor: pointer;
-  overflow: hidden;
   z-index: 1;
-  animation: pop-in 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
-  transition: border-color 0.15s, box-shadow 0.15s, opacity 0.4s, transform 0.4s;
+  animation: pop-in 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
+  transition: opacity 0.45s, transform 0.45s, filter 0.2s;
   --lvl: var(--easy);
+  --cube-edge: calc(var(--cube, 44px) * 0.44);
 }
 
 .card.lvl-medium {
@@ -657,128 +660,280 @@ body.in-game {
   --lvl: var(--hard);
 }
 
-/* Malicious: almost the same card, but a thin red frame and a diamond-shaped icon. */
-.card.mal {
-  border-color: rgba(255, 70, 85, 0.55);
-}
-
-.card-top {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 0;
-}
-
-.card-icon {
+.prob {
+  position: relative;
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: var(--cube, 44px);
+  height: var(--cube, 44px);
+  animation: float 3s ease-in-out infinite alternate;
+  animation-delay: var(--phase, 0s);
+}
+
+.halo {
+  position: absolute;
+  inset: -4px;
   border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--lvl) 22%, transparent) 0 58%, color-mix(in srgb, var(--lvl) 7%, transparent) 70%, transparent 74%);
+  transition: background 0.2s;
+}
+
+.ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  overflow: visible;
+}
+
+.ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--lvl) 45%, transparent);
+  stroke-width: 1.6;
+}
+
+.ring-fill {
+  fill: none;
+  stroke: var(--agent, var(--accent));
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  filter: drop-shadow(0 0 3px var(--agent, var(--accent)));
+  opacity: 0;
+}
+
+.card.assigned .ring-fill,
+.card.solved .ring-fill {
+  opacity: 1;
+}
+
+.cube-scene {
+  position: absolute;
+  inset: 0;
   display: grid;
   place-items: center;
-  font-size: 0.66rem;
-  font-weight: 700;
-  color: #0b0b12;
-  background: var(--lvl);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--lvl) 55%, transparent);
-  line-height: 1;
+  perspective: 300px;
+  pointer-events: none;
 }
 
-.card.mal .card-icon {
-  border-radius: 4px;
-  transform: rotate(45deg) scale(0.84);
+.cube {
+  width: var(--cube-edge);
+  height: var(--cube-edge);
+  position: relative;
+  transform-style: preserve-3d;
+  animation: spin 8s linear infinite;
+  animation-delay: var(--spin-phase, 0s);
+}
+
+.cube .f {
+  position: absolute;
+  inset: 0;
+  border: 1.6px solid var(--lvl);
+  background: color-mix(in srgb, var(--lvl) 13%, transparent);
+  box-shadow: inset 0 0 6px color-mix(in srgb, var(--lvl) 35%, transparent);
+}
+
+.cube .f1 {
+  transform: translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f2 {
+  transform: rotateY(180deg) translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f3 {
+  transform: rotateY(90deg) translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f4 {
+  transform: rotateY(-90deg) translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f5 {
+  transform: rotateX(90deg) translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f6 {
+  transform: rotateX(-90deg) translateZ(calc(var(--cube-edge) / 2));
+}
+
+.prob-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: calc(var(--cube, 44px) * 0.27);
+  font-weight: 800;
+  line-height: 1;
+  color: var(--lvl);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lvl) 85%, transparent)) drop-shadow(0 1px 1px #000);
+  pointer-events: none;
+}
+
+.chips {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.56rem;
+  line-height: 1.15;
+  color: var(--muted);
+}
+
+.card-eta {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  color: var(--text);
+  font-size: 0.6rem;
+  white-space: nowrap;
 }
 
 .card-name {
-  font-size: 0.7rem;
+  margin-top: 3px;
+  max-width: 100%;
+  text-align: center;
+  font-size: 0.66rem;
   font-weight: 600;
-  line-height: 1.15;
+  line-height: 1.12;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
-  hyphens: auto;
+  text-shadow: 0 1px 3px #000, 0 0 6px #000;
 }
 
-.card-meta {
-  display: flex;
-  flex-direction: column;
-  font-size: 0.56rem;
-  line-height: 1.05;
-  color: var(--muted);
+@keyframes float {
+  from {
+    transform: translateY(-2.5px) rotate(-1.5deg);
+  }
+  to {
+    transform: translateY(2.5px) rotate(1.5deg);
+  }
 }
 
-.card-eta {
-  margin-left: auto;
-  color: var(--text);
-  font-size: 0.62rem;
-  white-space: nowrap;
+@keyframes spin {
+  from {
+    transform: rotateX(-30deg) rotateY(0deg);
+  }
+  to {
+    transform: rotateX(-30deg) rotateY(360deg);
+  }
 }
 
-.card-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 3px;
-  background: transparent;
+/* Malicious: red cube that blinks, so it clearly stands apart from the green / yellow / orange bugs. */
+.card.mal {
+  --lvl: #ff2a3d;
 }
 
-.card-bar i {
-  display: block;
-  height: 100%;
-  background: var(--agent, var(--accent));
-  transform: scaleX(0);
-  transform-origin: left;
-  box-shadow: 0 0 8px var(--agent, var(--accent));
+.card.mal .prob {
+  animation:
+    float 3s ease-in-out infinite alternate,
+    mal-blink 0.9s ease-in-out infinite;
+  animation-delay: var(--phase, 0s), 0s;
 }
 
-.card.targetable {
-  border-color: rgba(255, 255, 255, 0.25);
+.card.mal.expiring .prob {
+  animation:
+    float 3s ease-in-out infinite alternate,
+    mal-blink 0.45s ease-in-out infinite;
+}
+
+.card.mal .halo {
+  background: radial-gradient(circle, rgba(255, 42, 61, 0.3) 0 58%, rgba(255, 42, 61, 0.12) 70%, transparent 74%);
+}
+
+.card.mal .ring-track {
+  stroke: #ff2a3d;
+  stroke-width: 2.2;
+}
+
+.card.mal .cube .f {
+  border-color: #ff2a3d;
+  background: rgba(255, 42, 61, 0.2);
+  box-shadow: inset 0 0 8px rgba(255, 42, 61, 0.55);
+}
+
+.prob-icon svg {
+  width: calc(var(--cube, 44px) * 0.46);
+  height: calc(var(--cube, 44px) * 0.46);
+}
+
+.card.mal .prob-icon {
+  color: #ffd9dd;
+  filter: drop-shadow(0 0 4px #ff2a3d) drop-shadow(0 1px 1px #000);
+}
+
+.card.mal .card-name {
+  color: #ffb3bb;
+}
+
+@keyframes mal-blink {
+  0%,
+  100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 10px rgba(255, 42, 61, 0.95)) brightness(1.15);
+  }
+  50% {
+    opacity: 0.45;
+    filter: drop-shadow(0 0 0 rgba(255, 42, 61, 0)) brightness(0.8);
+  }
+}
+
+/* States */
+
+.card.targetable .halo {
+  background: radial-gradient(circle, color-mix(in srgb, var(--lvl) 34%, transparent) 0 58%, color-mix(in srgb, var(--lvl) 12%, transparent) 70%, transparent 74%);
+}
+
+.card.mal.targetable .halo {
+  background: radial-gradient(circle, rgba(255, 42, 61, 0.42) 0 58%, rgba(255, 42, 61, 0.16) 70%, transparent 74%);
 }
 
 .card.targetable .card-eta {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.12);
   padding: 0 3px;
   border-radius: 6px;
 }
 
-.card.mal.targetable {
-  border-color: rgba(255, 70, 85, 0.6);
+.card.drop-over .prob {
+  filter: drop-shadow(0 0 10px var(--accent));
 }
 
-.card.drop-over {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent), 0 0 24px rgba(255, 49, 140, 0.5);
+.card.drop-over .ring-track {
+  stroke: var(--accent);
+  stroke-width: 2.6;
 }
 
 .card.assigned {
-  border-color: color-mix(in srgb, var(--agent) 70%, transparent);
-  box-shadow: 0 0 16px color-mix(in srgb, var(--agent) 30%, transparent);
   cursor: default;
 }
 
-.card.expiring {
-  animation: blink 0.5s ease-in-out infinite alternate;
+.card.assigned .halo {
+  background: radial-gradient(circle, color-mix(in srgb, var(--agent) 22%, transparent) 0 58%, transparent 74%);
+}
+
+.card.assigned .cube {
+  animation-duration: 2.2s;
+}
+
+.card.expiring .prob {
+  animation: float 3s ease-in-out infinite alternate, blink 0.5s ease-in-out infinite alternate;
 }
 
 .card.solved {
   opacity: 0;
-  transform: scale(0.6) translateY(-10px);
-  border-color: var(--easy);
+  transform: scale(1.35);
+  filter: brightness(1.8);
 }
 
 .card.expired {
   opacity: 0;
-  transform: scale(0.9);
+  transform: scale(0.8);
 }
 
 .card.trapped {
   opacity: 0;
-  transform: scale(1.25) rotate(-6deg);
-  border-color: var(--danger);
-  background: rgba(255, 59, 79, 0.35);
+  transform: scale(1.3) rotate(-10deg);
+  filter: drop-shadow(0 0 14px var(--danger)) saturate(2);
 }
 
 @keyframes pop-in {
@@ -797,7 +952,7 @@ body.in-game {
     opacity: 1;
   }
   to {
-    opacity: 0.55;
+    opacity: 0.5;
   }
 }
 
@@ -904,8 +1059,8 @@ body.in-game {
 }
 
 .agent.blocked .mascot {
-  filter: drop-shadow(0 0 6px var(--danger)) saturate(0.3) brightness(0.8);
-  animation: shake 0.4s ease-in-out 2;
+  filter: drop-shadow(0 0 8px var(--danger)) sepia(1) saturate(5) hue-rotate(-50deg) brightness(0.8);
+  animation: shake 0.4s ease-in-out 3;
 }
 
 .agent .lock {
@@ -919,6 +1074,16 @@ body.in-game {
 
 .agent.blocked .lock {
   display: block;
+  animation: lock-pulse 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes lock-pulse {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.3);
+  }
 }
 
 .agent .bubble {
@@ -1178,11 +1343,6 @@ body.in-game {
   margin-right: 10px;
 }
 
-.malicious-stats {
-  margin: 12px 0 0;
-  line-height: 1.5;
-}
-
 .ok {
   color: var(--easy);
 }
@@ -1404,6 +1564,13 @@ body.in-game {
   color: var(--accent);
 }
 
+.board .time small,
+.recent .time small {
+  font-size: 0.55em;
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .recent-team {
   display: flex;
   flex-wrap: wrap;
@@ -1448,10 +1615,6 @@ body.in-game {
   width: 8vh;
   height: 10vh;
   animation: parade 12.8s linear infinite;
-}
-
-.parade-bot.cls-light {
-  --step: 0.3s;
 }
 
 @keyframes parade {
@@ -1653,6 +1816,641 @@ body.in-game {
   .card-name {
     -webkit-line-clamp: 1;
   }
+}
+
+/* ---------- Choice feedback and effects (game screen) ---------- */
+
+.fx-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  overflow: hidden;
+}
+
+.fx-text {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-weight: 800;
+  font-size: 0.95rem;
+  text-shadow: 0 1px 3px #000, 0 0 8px #000;
+  animation: fx-rise 1.3s ease-out forwards;
+}
+
+.fx-text.great {
+  color: #ffd34d;
+  font-size: 1.15rem;
+  animation-name: fx-pop-rise;
+}
+
+.fx-text.meh {
+  color: #b8bfcc;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.fx-text.bad {
+  color: var(--danger);
+  font-size: 1.2rem;
+  animation-name: fx-pop-rise;
+}
+
+.fx-text.good {
+  color: #3ee07a;
+  font-size: 0.95rem;
+  animation-name: fx-pop-rise;
+}
+
+.fx-text.plus {
+  color: #fff;
+  font-size: 1.1rem;
+}
+
+.fx-text.combo {
+  color: var(--accent);
+  font-size: 1.25rem;
+  letter-spacing: 0.02em;
+  animation-name: fx-pop-rise;
+}
+
+@keyframes fx-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -30%);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -160%);
+  }
+}
+
+@keyframes fx-pop-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.4);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.25);
+  }
+  30% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -150%) scale(1);
+  }
+}
+
+.fx-burst {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.fx-burst i {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--c);
+  box-shadow: 0 0 6px var(--c);
+  animation: fx-fly 0.8s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+
+.fx-burst.good i {
+  border-radius: 50%;
+  width: 5px;
+  height: 5px;
+}
+
+.fx-burst.bad i {
+  width: 8px;
+  height: 8px;
+  left: -4px;
+  top: -4px;
+}
+
+@keyframes fx-fly {
+  from {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) rotate(var(--r)) scale(0.4);
+  }
+}
+
+/* Malicious task: the whole field shakes. */
+.arena.shake {
+  animation: arena-shake 0.45s ease-in-out;
+}
+
+@keyframes arena-shake {
+  15%,
+  55% {
+    transform: translateX(-6px);
+  }
+  35%,
+  75% {
+    transform: translateX(6px);
+  }
+}
+
+/* A malicious task that was left alone: a green shield for the good review. */
+.card.refused {
+  animation: refused-out 1.05s ease-out forwards;
+}
+
+.card.refused .prob {
+  filter: grayscale(1) brightness(0.6);
+}
+
+.card.refused::after {
+  content: '🛡️';
+  position: absolute;
+  left: 50%;
+  top: calc(var(--cube, 44px) / 2);
+  transform: translate(-50%, -50%);
+  font-size: calc(var(--cube, 44px) * 0.7);
+  filter: drop-shadow(0 0 10px #3ee07a);
+  animation: shield-in 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+@keyframes refused-out {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes shield-in {
+  from {
+    transform: translate(-50%, -50%) scale(0.2);
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* Bugs that wait too long get impatient, then angry. */
+.card.impatient .halo {
+  background: radial-gradient(circle, rgba(255, 150, 60, 0.38) 0 58%, rgba(255, 150, 60, 0.12) 70%, transparent 74%);
+}
+
+.card.angry .halo {
+  background: radial-gradient(circle, rgba(255, 70, 50, 0.5) 0 58%, rgba(255, 70, 50, 0.18) 70%, transparent 74%);
+  animation: angry-pulse 0.6s ease-in-out infinite alternate;
+}
+
+.card.angry .cube-scene {
+  animation: jitter 0.28s linear infinite;
+}
+
+@keyframes angry-pulse {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes jitter {
+  25% {
+    transform: translate(-1.5px, 0.5px);
+  }
+  50% {
+    transform: translate(1px, -1px);
+  }
+  75% {
+    transform: translate(1.5px, 1px);
+  }
+}
+
+/* Idle agent while bugs wait: zzz. */
+.agent .zzz {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  display: none;
+  font-weight: 800;
+  color: #b8c4ff;
+  text-shadow: 0 0 4px #000;
+}
+
+.agent.bored .zzz {
+  display: block;
+}
+
+.zzz i {
+  position: absolute;
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0;
+  animation: zzz 1.8s ease-out infinite;
+}
+
+.zzz i:nth-child(2) {
+  animation-delay: 0.6s;
+  font-size: 13px;
+}
+
+.zzz i:nth-child(3) {
+  animation-delay: 1.2s;
+  font-size: 15px;
+}
+
+@keyframes zzz {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(10px, -18px);
+  }
+}
+
+/* Speech bubble with the agent's line. */
+.agent .say {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) scale(0.6);
+  opacity: 0;
+  max-width: 150px;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: #fff;
+  color: #14141f;
+  font-size: 0.72rem;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px var(--agent), 0 4px 10px rgba(0, 0, 0, 0.4);
+  transition: opacity 0.18s, transform 0.18s;
+  z-index: 2;
+}
+
+.agent .say::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -5px;
+  border: 5px solid transparent;
+  border-top-color: #fff;
+}
+
+.agent .say.show {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+
+.agent .say.bad {
+  background: var(--danger);
+  color: #fff;
+  box-shadow: 0 0 0 2px #fff, 0 4px 10px rgba(0, 0, 0, 0.4);
+}
+
+.agent .say.bad::after {
+  border-top-color: var(--danger);
+}
+
+.agent.near-top .say {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+
+.agent.near-top .say::after {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: #fff;
+}
+
+.agent.near-top .say.bad::after {
+  border-bottom-color: var(--danger);
+}
+
+.agent.near-left .say {
+  left: 0;
+  transform: scale(0.6);
+  transform-origin: 0 100%;
+}
+
+.agent.near-left .say.show {
+  transform: scale(1);
+}
+
+.agent.near-left .say::after {
+  left: 14px;
+}
+
+.agent.near-right .say {
+  left: auto;
+  right: 0;
+  transform: scale(0.6);
+  transform-origin: 100% 100%;
+}
+
+.agent.near-right .say.show {
+  transform: scale(1);
+}
+
+.agent.near-right .say::after {
+  left: auto;
+  right: 9px;
+}
+
+/* Signature celebrations after a solve. */
+.mascot.cheer-jump {
+  animation: cheer-jump 0.75s ease-out;
+}
+
+.mascot.cheer-spin {
+  animation: cheer-spin 0.75s ease-in-out;
+}
+
+.mascot.cheer-twinkle {
+  animation: cheer-twinkle 0.8s ease-in-out;
+}
+
+.mascot.cheer-hop {
+  animation: cheer-hop 0.8s ease-out;
+}
+
+@keyframes cheer-jump {
+  0%,
+  100% {
+    transform: none;
+  }
+  15% {
+    transform: scale(1.08, 0.88);
+  }
+  45% {
+    transform: translateY(-45%) scale(0.95, 1.08);
+  }
+  80% {
+    transform: scale(1.1, 0.9);
+  }
+}
+
+@keyframes cheer-spin {
+  0%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: translateY(-15%) scaleX(0);
+  }
+  50% {
+    transform: translateY(-22%) scaleX(-1);
+  }
+  75% {
+    transform: translateY(-15%) scaleX(0);
+  }
+}
+
+@keyframes cheer-twinkle {
+  0%,
+  100% {
+    transform: none;
+    filter: none;
+  }
+  40% {
+    transform: scale(1.25) rotate(-6deg);
+    filter: brightness(1.5) drop-shadow(0 0 10px var(--agent));
+  }
+  70% {
+    transform: scale(1.1) rotate(6deg);
+    filter: brightness(1.2) drop-shadow(0 0 6px var(--agent));
+  }
+}
+
+@keyframes cheer-hop {
+  0%,
+  50%,
+  100% {
+    transform: none;
+  }
+  25%,
+  75% {
+    transform: translateY(-22%);
+  }
+}
+
+/* ---------- Result: how good were the picks ---------- */
+
+.review {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.review-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.review-item b {
+  display: block;
+  font-size: 1.35rem;
+}
+
+.review-item span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.review-item.good b {
+  color: var(--easy);
+}
+
+.review-item.bad b {
+  color: var(--danger);
+}
+
+.review-item.meh b {
+  color: #ffb54d;
+}
+
+.review-note {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+/* ---------- Endless run: fuses and the explosion ---------- */
+
+/* Fuse under the bug: shrinks and goes from green to red. */
+.fuse {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--cube, 44px) - 1px);
+  width: calc(var(--cube, 44px) * 0.9);
+  height: 4px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fuse i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: hsl(130 85% 52%);
+  transform-origin: 0 50%;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.card.assigned:not(.doomed) .fuse {
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+/* The selected agent would not make it in time. */
+.card-eta.late {
+  color: #fff;
+  background: var(--danger) !important;
+  padding: 0 3px;
+  border-radius: 6px;
+}
+
+/* An agent is on the way but will arrive too late. */
+.card.doomed .ring-fill {
+  stroke: var(--danger);
+  filter: drop-shadow(0 0 4px var(--danger));
+}
+
+.card.doomed .halo {
+  background: radial-gradient(circle, rgba(255, 70, 50, 0.45) 0 58%, rgba(255, 70, 50, 0.16) 70%, transparent 74%);
+}
+
+/* The bug that ended the round. */
+.card.exploded {
+  animation: exploded 0.6s ease-out forwards;
+}
+
+.card.exploded .prob {
+  filter: brightness(2.2) saturate(3) hue-rotate(-30deg);
+}
+
+@keyframes exploded {
+  0% {
+    transform: scale(1);
+  }
+  25% {
+    transform: scale(1.6);
+  }
+  100% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+}
+
+.fx-boom {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 15%, #ffd34d 30%, #ff7a1a 55%, rgba(255, 59, 79, 0) 72%);
+  animation: boom 0.9s ease-out forwards;
+}
+
+@keyframes boom {
+  0% {
+    transform: scale(0.2);
+    opacity: 1;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    transform: scale(9);
+    opacity: 0;
+  }
+}
+
+.fx-text.boom {
+  color: #ffd34d;
+  font-size: 2rem;
+  text-shadow: 0 0 12px #ff7a1a, 0 2px 4px #000;
+  animation: fx-pop-rise 2s ease-out forwards;
+}
+
+.fx-burst.boom i {
+  width: 9px;
+  height: 9px;
+  left: -4px;
+  top: -4px;
+  border-radius: 50%;
+  animation-duration: 1.1s;
+}
+
+.arena.boom-shake {
+  animation: boom-shake 0.7s ease-in-out;
+}
+
+@keyframes boom-shake {
+  10%,
+  50% {
+    transform: translate(-9px, 4px);
+  }
+  30%,
+  70% {
+    transform: translate(9px, -4px);
+  }
+  90% {
+    transform: translate(-3px, 1px);
+  }
+}
+
+/* Result screen: the score */
+.big-score {
+  margin: 0;
+  font-size: clamp(3rem, 16vw, 4.6rem);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.big-score small {
+  font-size: 0.35em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.score-sub {
+  margin: 6px 0 0;
+  color: var(--muted);
 }
 
 /* ---------- Reduced motion ---------- */

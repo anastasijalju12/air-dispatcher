@@ -9,8 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomInt } from 'node:crypto';
 import type { AdminSettings, ScoreEntry } from '../shared/contract';
-import { nicknameKey } from '../shared/contract';
-import { DEFAULT_GAME_SETTINGS, sanitizeGameSettings } from '../shared/rules';
+import { nicknameKey, SCORE_MODE } from '../shared/contract';
+import { compareScores, DEFAULT_GAME_SETTINGS, sanitizeGameSettings, type GameSettings } from '../shared/rules';
 
 export interface ServerSettings extends AdminSettings {
   dailySeed: number | null;
@@ -37,10 +37,15 @@ export function newSeed(): number {
 export function cleanSettings(input: Partial<ServerSettings>, base: ServerSettings): ServerSettings {
   const text = (v: unknown, fallback: string, max: number) =>
     typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : fallback;
+  // Missing (or old, unknown) game fields keep the current value.
+  const pick = <K extends keyof GameSettings>(k: K) => (typeof input[k] === 'number' ? input[k] : base[k]);
   const game = sanitizeGameSettings({
-    problemCount: input.problemCount ?? base.problemCount,
-    spawnIntervalMs: input.spawnIntervalMs ?? base.spawnIntervalMs,
-    maliciousCount: input.maliciousCount ?? base.maliciousCount,
+    fuseMs: pick('fuseMs'),
+    startIntervalMs: pick('startIntervalMs'),
+    minIntervalMs: pick('minIntervalMs'),
+    rampPercent: pick('rampPercent'),
+    maliciousPercent: pick('maliciousPercent'),
+    solveSpreadPercent: pick('solveSpreadPercent'),
   });
   const dailyChallenge = typeof input.dailyChallenge === 'boolean' ? input.dailyChallenge : base.dailyChallenge;
   let dailySeed = input.dailySeed !== undefined ? input.dailySeed : base.dailySeed;
@@ -124,20 +129,23 @@ export class EventStore {
     return this.scores.has(roundId);
   }
 
-  /** Accepted, not removed rounds, in arrival order. */
+  /**
+   * Accepted, not removed rounds of the current game mode, in arrival order.
+   * Results from the old fixed-round game stay in the log but are not shown.
+   */
   activeScores(): ScoreEntry[] {
-    return [...this.scores.values()].filter((e) => !this.removed.has(e.roundId));
+    return [...this.scores.values()].filter((e) => e.mode === SCORE_MODE && !this.removed.has(e.roundId));
   }
 
-  /** Best round per nickname (case-insensitive), fastest first. */
+  /** Best round per nickname (case-insensitive): most bugs first, then the earliest last solve. */
   leaderboard(): ScoreEntry[] {
     const best = new Map<string, ScoreEntry>();
     for (const e of this.activeScores()) {
       const key = nicknameKey(e.nickname);
       const cur = best.get(key);
-      if (!cur || e.timeMs < cur.timeMs) best.set(key, e);
+      if (!cur || compareScores(e, cur) < 0) best.set(key, e);
     }
-    return [...best.values()].sort((a, b) => a.timeMs - b.timeMs || a.at - b.at);
+    return [...best.values()].sort((a, b) => compareScores(a, b) || a.at - b.at);
   }
 
   recent(n: number): ScoreEntry[] {
@@ -146,13 +154,13 @@ export class EventStore {
 
   stats() {
     const active = this.activeScores();
-    const totalTimeMs = active.reduce((s, e) => s + e.timeMs, 0);
+    const totalSolved = active.reduce((s, e) => s + e.solved, 0);
     return {
       rounds: active.length,
       players: new Set(active.map((e) => nicknameKey(e.nickname))).size,
-      totalTimeMs,
-      avgTimeMs: active.length ? Math.round(totalTimeMs / active.length) : 0,
-      bestTimeMs: active.length ? Math.min(...active.map((e) => e.timeMs)) : null,
+      totalTimeMs: active.reduce((s, e) => s + e.durationMs, 0),
+      avgSolved: active.length ? Math.round((totalSolved / active.length) * 10) / 10 : 0,
+      bestSolved: active.length ? Math.max(...active.map((e) => e.solved)) : null,
     };
   }
 }

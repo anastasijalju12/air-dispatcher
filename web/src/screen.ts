@@ -1,7 +1,7 @@
 /** /screen: big screen for the booth laptop. Refreshes every 2 seconds. */
 import './style.css';
 import type { ScoreEntry, ScreenData } from '../../shared/contract';
-import { AGENT_IDS, AGENTS, CLASSES, type AgentClass } from '../../shared/rules';
+import { AGENT_IDS, AGENTS } from '../../shared/rules';
 import { loadScreen } from './api';
 import { $, escapeHtml, seconds } from './dom';
 import { mascotEl } from './mascot';
@@ -28,7 +28,7 @@ app.innerHTML = `
       <p class="url mono" data-url></p>
     </section>
     <section class="col col-board">
-      <h2>Fastest dispatchers today</h2>
+      <h2>Top dispatchers today</h2>
       <ol class="board" data-board></ol>
     </section>
     <section class="col col-recent">
@@ -39,20 +39,27 @@ app.innerHTML = `
     </section>
   </main>`;
 
-// Mascot parade: every agent walks across, in every class shape.
+// Mascot parade: every agent walks across at its own pace.
 const parade = $('.parade');
-const classes: AgentClass[] = ['light', 'heavy', 'balanced', 'light'];
 AGENT_IDS.forEach((id, i) => {
-  const m = mascotEl(id, classes[i]);
+  const m = mascotEl(id);
   m.dataset.view = 'side';
   m.classList.add('parade-bot');
   m.style.animationDelay = `${-i * 3.2}s`;
   parade.appendChild(m);
 });
 
+/** Scores saved before an agent was renamed keep the old id: show it plainly instead of failing. */
+function agentInfo(id: string): { name: string; color: string } {
+  return (AGENTS as Record<string, { name: string; color: string } | undefined>)[id] ?? { name: id, color: '#8a93a6' };
+}
+
 function teamDots(entry: ScoreEntry): string {
   return entry.team
-    .map((m) => `<span class="dot" style="--agent:${AGENTS[m.id].color}" title="${escapeHtml(AGENTS[m.id].name)} (${CLASSES[m.cls].label})">${escapeHtml(AGENTS[m.id].name)}</span>`)
+    .map((m) => {
+      const info = agentInfo(m.id);
+      return `<span class="dot" style="--agent:${info.color}" title="${escapeHtml(info.name)}">${escapeHtml(info.name)}</span>`;
+    })
     .join('');
 }
 
@@ -77,7 +84,7 @@ function render(data: ScreenData): void {
     ? data.leaderboard
         .map(
           (e, i) =>
-            `<li class="${i === 0 ? 'first' : ''}"><span class="pos mono">${i + 1}</span><span class="nick">${escapeHtml(e.nickname)}</span><span class="time mono">${seconds(e.timeMs)} s</span></li>`,
+            `<li class="${i === 0 ? 'first' : ''}"><span class="pos mono">${i + 1}</span><span class="nick">${escapeHtml(e.nickname)}</span><span class="time mono">${e.solved} 🐞<small> ${seconds(e.timeMs)} s</small></span></li>`,
         )
         .join('')
     : `<li class="empty">No results yet. Scan the code and be the first!</li>`;
@@ -90,7 +97,7 @@ function render(data: ScreenData): void {
     ? data.recent
         .map(
           (e) =>
-            `<li><div class="recent-top"><span class="nick">${escapeHtml(e.nickname)}</span><span class="time mono">${seconds(e.timeMs)} s</span></div><div class="recent-team">${teamDots(e)}${
+            `<li><div class="recent-top"><span class="nick">${escapeHtml(e.nickname)}</span><span class="time mono">${e.solved} 🐞<small> ${seconds(e.durationMs)} s</small></span></div><div class="recent-team">${teamDots(e)}${
               e.maliciousTrapped ? `<span class="trap">fell for ${e.maliciousTrapped} malicious</span>` : ''
             }</div></li>`,
         )

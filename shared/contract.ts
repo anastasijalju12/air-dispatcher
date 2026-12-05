@@ -2,9 +2,9 @@
  * API contract between the phone, the big screen, the admin page and the server.
  * Changing anything here requires human approval (see AGENTS.md) and a bump of API_VERSION.
  */
-import type { AgentClass, AgentId, GameSettings, Move } from './rules';
+import type { AgentId, GameSettings, Move } from './rules';
 
-export const API_VERSION = 3;
+export const API_VERSION = 6;
 
 export const ADMIN_PIN_HEADER = 'x-admin-pin';
 
@@ -53,19 +53,24 @@ export interface ScoreRequest {
   settings: GameSettings;
   dailyChallenge: boolean;
   moves: Move[];
-  /** The time the phone showed. Informational only: the server computes its own. */
+  /** What the phone showed. Informational only: the server computes its own score. */
+  clientSolved: number;
   clientTimeMs: number;
 }
 
 export interface ScoreAccepted {
   ok: true;
-  /** Time computed by the server (ms). */
+  /** Score computed by the server: bugs solved before the first explosion. */
+  solved: number;
+  /** Tiebreaker computed by the server: when the last counted bug was solved (ms). */
   timeMs: number;
+  /** How long the round lasted (ms). */
+  durationMs: number;
   /** Rank of this nickname on today's leaderboard (1 = first). */
   rank: number;
   /** Number of players (distinct nicknames) today. */
   players: number;
-  /** True when this round is the nickname's best time today. */
+  /** True when this round is the nickname's best result today. */
   personalBest: boolean;
   /** True when the same roundId had already been accepted. */
   duplicate: boolean;
@@ -77,13 +82,21 @@ export type ScoreResponse = ScoreAccepted | ApiError;
 
 export interface TeamSlot {
   id: AgentId;
-  cls: AgentClass;
 }
 
+/** Scoring mode of a stored result. Results without it are from the old fixed-round game and are not shown. */
+export const SCORE_MODE = 'endless';
+
 export interface ScoreEntry {
+  mode: typeof SCORE_MODE;
   roundId: string;
   nickname: string;
+  /** Bugs solved: the score. */
+  solved: number;
+  /** Tiebreaker: when the last counted bug was solved (ms). */
   timeMs: number;
+  /** How long the round lasted (ms). */
+  durationMs: number;
   team: TeamSlot[];
   /** Unix ms when the server accepted it. */
   at: number;
@@ -94,6 +107,7 @@ export interface ScoreEntry {
 export interface ScreenStats {
   rounds: number;
   players: number;
+  /** Sum of all round lengths (total play time), ms. */
   totalTimeMs: number;
 }
 
@@ -102,7 +116,7 @@ export interface ScreenData {
   eventName: string;
   prize: string;
   playUrl: string;
-  /** Best time per nickname, top 10. */
+  /** Best result per nickname (most bugs, then earliest last solve), top 10. */
   leaderboard: ScoreEntry[];
   /** Latest accepted rounds, newest first. */
   recent: ScoreEntry[];
@@ -126,7 +140,7 @@ export type AdminCommand =
 export interface AdminState {
   ok: true;
   settings: AdminSettings & { dailySeed: number | null };
-  stats: { rounds: number; players: number; avgTimeMs: number; bestTimeMs: number | null };
+  stats: { rounds: number; players: number; avgSolved: number; bestSolved: number | null };
   /** All accepted rounds today, newest first. */
   scores: ScoreEntry[];
   playUrl: string;

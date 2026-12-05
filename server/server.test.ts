@@ -8,6 +8,7 @@ import { createApp, type App } from './app';
 import { checkNickname } from './moderation';
 import { listLanAddresses } from './network';
 import { runBots } from './bots';
+import { EventStore } from './store';
 import { AdminLockout, DEFAULT_LOCKOUT, DEFAULT_SCORE_LIMIT, pinMatches, ScoreLimiter } from './limits';
 import { API_VERSION, type AdminState, type PublicConfig, type ScoreRequest, type ScoreResponse, type ScreenData } from '../shared/contract';
 import { generateRound, sanitizeGameSettings, type Move } from '../shared/rules';
@@ -51,6 +52,7 @@ async function makeRequest(nickname: string, mutate?: (moves: Move[]) => Move[])
     settings,
     dailyChallenge: cfg.dailyChallenge,
     moves: mutate ? mutate(moves) : moves,
+    clientSolved: state.summary().solved,
     clientTimeMs: state.summary().timeMs,
   };
 }
@@ -68,27 +70,52 @@ after(async () => {
 test('config has defaults and the API version', async () => {
   const cfg = await config();
   assert.equal(cfg.apiVersion, API_VERSION);
-  assert.equal(cfg.problemCount, 12);
-  assert.equal(cfg.maliciousCount, 3);
+  assert.equal(cfg.fuseMs, 20000);
+  assert.equal(cfg.maliciousPercent, 18);
 });
 
-test('a greedy bot round is accepted and the server computes the time', async () => {
+test('a greedy bot round is accepted and the server computes the score', async () => {
   const req = await makeRequest('Ana');
-  const { status, data } = await post<ScoreResponse>('/api/score', { ...req, clientTimeMs: 1 });
+  const { status, data } = await post<ScoreResponse>('/api/score', { ...req, clientSolved: 999, clientTimeMs: 1 });
   assert.equal(status, 200);
   assert.ok(data.ok);
   if (data.ok) {
+    assert.ok(data.solved > 5 && data.solved < 999, 'server must not trust clientSolved');
     assert.ok(data.timeMs > 1000, 'server must not trust clientTimeMs');
+    assert.ok(data.durationMs >= data.timeMs);
     assert.equal(data.rank, 1);
     assert.equal(data.personalBest, true);
   }
 });
 
-test('a round with an unsolved problem is rejected', async () => {
-  const req = await makeRequest('Unfinished', (m) => m.slice(0, -2));
+test('a move after the explosion is rejected', async () => {
+  const req = await makeRequest('Late', (m) => [...m, { ...m[m.length - 1], k: m[m.length - 1].k + 5, t: 14 * 60 * 1000 }]);
   const { status, data } = await post<ScoreResponse>('/api/score', req);
   assert.equal(status, 422);
   assert.equal(data.ok, false);
+  if (!data.ok) assert.match(data.error, /over/);
+});
+
+test('leaderboard ranks by bugs solved, then by the earlier last solve', async () => {
+  // The same seed played to the end and stopped early: the full run solves more.
+  const cfg = await config();
+  const settings = sanitizeGameSettings(cfg);
+  const seed = 4242;
+  const round = generateRound(seed, settings);
+  const make = (nickname: string, stopAtMs?: number): ScoreRequest => {
+    const { moves, state } = playGreedy(round, { seed, stopAtMs });
+    return {
+      apiVersion: API_VERSION, roundId: `rank-${nickname}-${Date.now()}`, nickname, seed, settings, dailyChallenge: false,
+      moves, clientSolved: state.summary().solved, clientTimeMs: state.summary().timeMs,
+    };
+  };
+  const short = await post<ScoreResponse>('/api/score', make('Shorty', 25_000));
+  const long = await post<ScoreResponse>('/api/score', make('Longrun'));
+  assert.ok(short.data.ok && long.data.ok);
+  if (short.data.ok && long.data.ok) assert.ok(long.data.solved > short.data.solved);
+  const screen = (await (await fetch(`${base}/api/screen`)).json()) as ScreenData;
+  const names = screen.leaderboard.map((e) => e.nickname);
+  assert.ok(names.indexOf('Longrun') < names.indexOf('Shorty'));
 });
 
 test('shifted move times (cheating) are rejected', async () => {
@@ -113,7 +140,7 @@ test('old API version and changed settings are rejected with clear messages', as
   const old = await post<ScoreResponse>('/api/score', { ...req, apiVersion: API_VERSION - 1 });
   assert.equal(old.status, 409);
   if (!old.data.ok) assert.equal(old.data.code, 'old-version');
-  const changed = await post<ScoreResponse>('/api/score', { ...req, settings: { ...req.settings, problemCount: req.settings.problemCount + 1 } });
+  const changed = await post<ScoreResponse>('/api/score', { ...req, settings: { ...req.settings, fuseMs: req.settings.fuseMs + 1000 } });
   assert.equal(changed.status, 409);
   if (!changed.data.ok) assert.equal(changed.data.code, 'settings-changed');
 });
@@ -147,8 +174,10 @@ test('admin needs the PIN; settings, remove and new day work', async () => {
   const victim = st.data.scores[0];
   const removed = await post<AdminState>('/api/admin', { cmd: 'remove', roundId: victim.roundId }, h);
   assert.ok(!removed.data.scores.some((s) => s.roundId === victim.roundId));
-  const set = await post<AdminState>('/api/admin', { cmd: 'settings', settings: { problemCount: 8, prize: 'Mug', dailyChallenge: true } }, h);
-  assert.equal(set.data.settings.problemCount, 8);
+  const set = await post<AdminState>('/api/admin', { cmd: 'settings', settings: { fuseMs: 15000, solveSpreadPercent: 180, prize: 'Mug', dailyChallenge: true } }, h);
+  assert.equal(set.data.settings.fuseMs, 15000);
+  assert.equal(set.data.settings.solveSpreadPercent, 180);
+  assert.equal((await config()).solveSpreadPercent, 180, 'phones get the new spread');
   assert.equal(set.data.settings.prize, 'Mug');
   assert.ok(set.data.settings.dailySeed !== null);
   const cfg = await config();
@@ -158,7 +187,7 @@ test('admin needs the PIN; settings, remove and new day work', async () => {
   const req = await makeRequest('Daily');
   const wrongSeed = await post<ScoreResponse>('/api/score', req);
   assert.equal(wrongSeed.status, 409);
-  const s = await post<AdminState>('/api/admin', { cmd: 'settings', settings: { problemCount: 12, dailyChallenge: false } }, h);
+  const s = await post<AdminState>('/api/admin', { cmd: 'settings', settings: { fuseMs: 20000, solveSpreadPercent: 100, dailyChallenge: false } }, h);
   assert.equal(s.data.settings.dailyChallenge, false);
 });
 
@@ -167,17 +196,33 @@ test('assigning a malicious task is replayed on the server (blocked agent move i
   const settings = sanitizeGameSettings(cfg);
   let seed = 1;
   let round = generateRound(seed, settings);
-  while (!round.tasks.some((t) => t.kind === 'malicious')) round = generateRound(++seed, settings);
-  const bad = round.tasks.find((t) => t.kind === 'malicious')!;
+  // A malicious task that shows up before the first bug's fuse runs out.
+  const early = (r: typeof round) => r.tasks.find((t) => t.kind === 'malicious' && t.spawnAt < settings.fuseMs - 2000);
+  while (!early(round)) round = generateRound(++seed, settings);
+  const bad = early(round)!;
   const bug = round.tasks.find((t) => t.kind === 'bug' && t.spawnAt <= bad.spawnAt + 1000)!;
   const t = Math.max(bad.spawnAt, bug.spawnAt) + 10;
   const req: ScoreRequest = {
     apiVersion: API_VERSION, roundId: `mal-${Date.now()}`, nickname: 'Trapped', seed, settings,
-    dailyChallenge: false, moves: [{ a: 0, k: bad.id, t }, { a: 0, k: bug.id, t: t + 100 }], clientTimeMs: 0,
+    dailyChallenge: false, moves: [{ a: 0, k: bad.id, t }, { a: 0, k: bug.id, t: t + 100 }], clientSolved: 0, clientTimeMs: 0,
   };
   const { data } = await post<ScoreResponse>('/api/score', req);
   assert.equal(data.ok, false);
   if (!data.ok) assert.match(data.error, /blocked/);
+});
+
+test('results from the old fixed-round game in the log are kept but not shown', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'air-dispatcher-old-'));
+  try {
+    const oldEntry = { roundId: 'old-round-1', nickname: 'Oldtimer', timeMs: 40000, team: [{ id: 'claude', cls: 'heavy' }], at: 1, maliciousTrapped: 0, maliciousIgnored: 1 };
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), JSON.stringify({ type: 'score', at: 1, entry: oldEntry }) + '\n');
+    const store = new EventStore(dir);
+    assert.equal(store.scores.size, 1, 'the old result is still in the log');
+    assert.equal(store.leaderboard().length, 0);
+    assert.equal(store.stats().rounds, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('leaderboard survives a server restart', async () => {
@@ -194,7 +239,7 @@ test('new day archives the log and empties the leaderboard', async () => {
   const res = await post<AdminState>('/api/admin', { cmd: 'newDay' }, { 'x-admin-pin': PIN });
   assert.equal(res.data.scores.length, 0);
   assert.ok(fs.readdirSync(path.join(dataDir, 'archive')).length >= 1);
-  assert.equal(res.data.settings.problemCount, 12, 'settings survive a new day');
+  assert.equal(res.data.settings.fuseMs, 20000, 'settings survive a new day');
 });
 
 test('50 concurrent bots: honest accepted, every 5th (cheater) rejected', async () => {
@@ -281,7 +326,7 @@ test('over HTTP: wrong PINs lock the admin and extra results are rate limited (u
     const settings = sanitizeGameSettings(cfg);
     const make = (seed: number): ScoreRequest => ({
       apiVersion: API_VERSION, roundId: `limit-${seed}-${Date.now()}`, nickname: 'Spammer', seed, settings,
-      dailyChallenge: false, moves: playGreedy(generateRound(seed, settings), { seed }).moves, clientTimeMs: 0,
+      dailyChallenge: false, moves: playGreedy(generateRound(seed, settings), { seed }).moves, clientSolved: 0, clientTimeMs: 0,
     });
     const reqs = [1, 2, 3, 4].map(make);
     for (const r of reqs.slice(0, 3)) assert.equal((await send('/api/score', r)).status, 200);

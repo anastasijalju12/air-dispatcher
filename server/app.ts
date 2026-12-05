@@ -12,6 +12,7 @@ import {
   isValidRoundId,
   nicknameKey,
   OLD_VERSION_MESSAGE,
+  SCORE_MODE,
   SETTINGS_CHANGED_MESSAGE,
   type AdminCommand,
   type AdminState,
@@ -132,9 +133,12 @@ export function createApp(options: AppOptions): App {
       apiVersion: API_VERSION,
       eventName: s.eventName,
       prize: s.prize,
-      problemCount: s.problemCount,
-      spawnIntervalMs: s.spawnIntervalMs,
-      maliciousCount: s.maliciousCount,
+      fuseMs: s.fuseMs,
+      startIntervalMs: s.startIntervalMs,
+      minIntervalMs: s.minIntervalMs,
+      rampPercent: s.rampPercent,
+      maliciousPercent: s.maliciousPercent,
+      solveSpreadPercent: s.solveSpreadPercent,
       dailyChallenge: s.dailyChallenge,
       dailySeed: s.dailyChallenge ? s.dailySeed : null,
     };
@@ -146,7 +150,9 @@ export function createApp(options: AppOptions): App {
     const index = board.findIndex((e) => nicknameKey(e.nickname) === key);
     return {
       ok: true,
+      solved: entry.solved,
       timeMs: entry.timeMs,
+      durationMs: entry.durationMs,
       rank: index + 1,
       players: board.length,
       personalBest: index >= 0 && board[index].roundId === entry.roundId,
@@ -190,15 +196,18 @@ export function createApp(options: AppOptions): App {
       throw new HttpError(409, 'settings-changed', SETTINGS_CHANGED_MESSAGE);
     }
 
-    // Never trust the phone: replay every move and compute the time here.
+    // Never trust the phone: replay every move and compute the score here.
     const result = verifyRound(req.seed, current, req.moves);
     if (!result.ok) throw new HttpError(422, 'invalid-round', `Result rejected. ${result.error}`);
 
     const entry: ScoreEntry = {
+      mode: SCORE_MODE,
       roundId: req.roundId,
       nickname: nick.nickname,
+      solved: result.summary.solved,
       timeMs: result.summary.timeMs,
-      team: result.round.team.map((m) => ({ id: m.id, cls: m.cls })),
+      durationMs: result.summary.durationMs,
+      team: result.round.team.map((m) => ({ id: m.id })),
       at: Date.now(),
       maliciousTrapped: result.summary.maliciousTrapped,
       maliciousIgnored: result.summary.maliciousIgnored,
@@ -226,7 +235,7 @@ export function createApp(options: AppOptions): App {
     return {
       ok: true,
       settings: { ...store.settings },
-      stats: { rounds: stats.rounds, players: stats.players, avgTimeMs: stats.avgTimeMs, bestTimeMs: stats.bestTimeMs },
+      stats: { rounds: stats.rounds, players: stats.players, avgSolved: stats.avgSolved, bestSolved: stats.bestSolved },
       scores: store.activeScores().reverse(),
       playUrl,
       screenUrl: `${options.publicUrl.replace(/\/$/, '')}/screen`,

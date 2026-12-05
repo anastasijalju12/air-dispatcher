@@ -40,6 +40,7 @@ export async function runBots(count: number, baseUrl: string, log = false): Prom
       settings,
       dailyChallenge: config.dailyChallenge,
       moves: sent,
+      clientSolved: state.summary().solved,
       clientTimeMs: Math.max(0, state.summary().timeMs - (cheater ? 1500 : 0)),
     };
     try {
@@ -59,7 +60,7 @@ export async function runBots(count: number, baseUrl: string, log = false): Prom
           result.errors.push(`${body.nickname}: ${data.error}`);
         }
       }
-      if (log) console.log(`${body.nickname.padEnd(10)} ${cheater ? 'CHEATER' : 'honest '} -> ${data.ok ? `accepted ${data.timeMs} ms, rank ${data.rank}` : `rejected: ${data.error}`}`);
+      if (log) console.log(`${body.nickname.padEnd(10)} ${cheater ? 'CHEATER' : 'honest '} -> ${data.ok ? `accepted ${data.solved} bugs in ${data.timeMs} ms, rank ${data.rank}` : `rejected: ${data.error}`}`);
     } catch (err) {
       result.errors.push(`${body.nickname}: ${(err as Error).message}`);
     }

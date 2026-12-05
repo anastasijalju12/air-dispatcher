@@ -1,7 +1,7 @@
 /** /admin: booth staff page. PIN is kept in sessionStorage (until the tab is closed). */
 import './style.css';
 import type { AdminCommand, AdminState } from '../../shared/contract';
-import { SETTINGS_LIMITS } from '../../shared/rules';
+import { AGENT_IDS, AGENTS, SETTINGS_LIMITS, solveSpeed } from '../../shared/rules';
 import { adminCommand } from './api';
 import { $, escapeHtml, seconds } from './dom';
 
@@ -78,9 +78,13 @@ function renderAll(): void {
           <p class="muted">Changes apply to new rounds.</p>
           <label>Event name<input name="eventName" maxlength="60" value="${escapeHtml(s.eventName)}" /></label>
           <label>Prize<input name="prize" maxlength="80" value="${escapeHtml(s.prize)}" /></label>
-          <label>Number of problems (${L.problemCount.min}-${L.problemCount.max})<input name="problemCount" type="number" min="${L.problemCount.min}" max="${L.problemCount.max}" value="${s.problemCount}" /></label>
-          <label>Seconds between problems (${L.spawnIntervalMs.min / 1000}-${L.spawnIntervalMs.max / 1000})<input name="spawnInterval" type="number" step="0.5" min="${L.spawnIntervalMs.min / 1000}" max="${L.spawnIntervalMs.max / 1000}" value="${s.spawnIntervalMs / 1000}" /></label>
-          <label>Malicious tasks per round (${L.maliciousCount.min}-${L.maliciousCount.max})<input name="maliciousCount" type="number" min="${L.maliciousCount.min}" max="${L.maliciousCount.max}" value="${s.maliciousCount}" /></label>
+          <label>Fuse: seconds until an unsolved bug explodes (${L.fuseMs.min / 1000}-${L.fuseMs.max / 1000})<input name="fuse" type="number" step="1" min="${L.fuseMs.min / 1000}" max="${L.fuseMs.max / 1000}" value="${s.fuseMs / 1000}" /></label>
+          <label>Seconds between bugs at the start (${L.startIntervalMs.min / 1000}-${L.startIntervalMs.max / 1000})<input name="startInterval" type="number" step="0.5" min="${L.startIntervalMs.min / 1000}" max="${L.startIntervalMs.max / 1000}" value="${s.startIntervalMs / 1000}" /></label>
+          <label>Shortest gap between bugs, in seconds (${L.minIntervalMs.min / 1000}-${L.minIntervalMs.max / 1000})<input name="minInterval" type="number" step="0.1" min="${L.minIntervalMs.min / 1000}" max="${L.minIntervalMs.max / 1000}" value="${s.minIntervalMs / 1000}" /></label>
+          <label>Speed-up: each bug comes this % sooner (${L.rampPercent.min}-${L.rampPercent.max})<input name="rampPercent" type="number" min="${L.rampPercent.min}" max="${L.rampPercent.max}" value="${s.rampPercent}" /></label>
+          <label>Solve speed difference between agents, % (${L.solveSpreadPercent.min}-${L.solveSpreadPercent.max}; 100 = normal, higher = deep thinkers solve even faster and sprinters even slower, 0 = all solve equally fast)<input name="solveSpreadPercent" type="number" step="10" min="${L.solveSpreadPercent.min}" max="${L.solveSpreadPercent.max}" value="${s.solveSpreadPercent}" /></label>
+          <p class="muted small" data-solve-preview></p>
+          <label>Chance of a malicious task between bugs, % (${L.maliciousPercent.min}-${L.maliciousPercent.max})<input name="maliciousPercent" type="number" min="${L.maliciousPercent.min}" max="${L.maliciousPercent.max}" value="${s.maliciousPercent}" /></label>
           <label class="check"><input name="dailyChallenge" type="checkbox" ${s.dailyChallenge ? 'checked' : ''} /> Daily challenge (everyone gets the same team and tasks)</label>
           <button class="btn primary" type="submit">Save settings</button>
         </form>
@@ -97,6 +101,16 @@ function renderAll(): void {
       <p class="muted small">Phones: <span class="mono" data-playurl></span></p>
     </main>`;
 
+  // Live preview of what the spread does to each agent's solving speed.
+  const spreadInput = $<HTMLInputElement>('[name="solveSpreadPercent"]');
+  const preview = () => {
+    const spread = Math.min(L.solveSpreadPercent.max, Math.max(L.solveSpreadPercent.min, Number(spreadInput.value) || 0));
+    $('[data-solve-preview]').textContent =
+      'Solve speeds: ' + AGENT_IDS.map((id) => `${AGENTS[id].name} ${solveSpeed(id, { solveSpreadPercent: spread })}`).join(', ') + ' (walk speeds stay the same)';
+  };
+  spreadInput.addEventListener('input', preview);
+  preview();
+
   $('[data-settings]').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target as HTMLFormElement);
@@ -105,9 +119,12 @@ function renderAll(): void {
       settings: {
         eventName: String(f.get('eventName') ?? ''),
         prize: String(f.get('prize') ?? ''),
-        problemCount: Number(f.get('problemCount')),
-        spawnIntervalMs: Math.round(Number(f.get('spawnInterval')) * 1000),
-        maliciousCount: Number(f.get('maliciousCount')),
+        fuseMs: Math.round(Number(f.get('fuse')) * 1000),
+        startIntervalMs: Math.round(Number(f.get('startInterval')) * 1000),
+        minIntervalMs: Math.round(Number(f.get('minInterval')) * 1000),
+        rampPercent: Number(f.get('rampPercent')),
+        maliciousPercent: Number(f.get('maliciousPercent')),
+        solveSpreadPercent: Number(f.get('solveSpreadPercent')),
         dailyChallenge: f.get('dailyChallenge') === 'on',
       },
     });
@@ -152,14 +169,14 @@ function renderData(): void {
   $('[data-stats]').innerHTML = `
     <div class="stat"><b class="mono">${st.rounds}</b><span>rounds</span></div>
     <div class="stat"><b class="mono">${st.players}</b><span>players</span></div>
-    <div class="stat"><b class="mono">${st.rounds ? seconds(st.avgTimeMs) + ' s' : '-'}</b><span>average time</span></div>
-    <div class="stat"><b class="mono">${st.bestTimeMs !== null ? seconds(st.bestTimeMs) + ' s' : '-'}</b><span>best time</span></div>`;
+    <div class="stat"><b class="mono">${st.rounds ? st.avgSolved : '-'}</b><span>average bugs solved</span></div>
+    <div class="stat"><b class="mono">${st.bestSolved !== null ? st.bestSolved : '-'}</b><span>best bugs solved</span></div>`;
   $('[data-playurl]').textContent = state.playUrl;
   $('[data-scores]').innerHTML = state.scores.length
-    ? `<table><thead><tr><th>Nickname</th><th>Time</th><th>When</th><th></th></tr></thead><tbody>${state.scores
+    ? `<table><thead><tr><th>Nickname</th><th>Bugs</th><th>Last fix</th><th>When</th><th></th></tr></thead><tbody>${state.scores
         .map(
           (e) =>
-            `<tr><td class="nick">${escapeHtml(e.nickname)}</td><td class="mono">${seconds(e.timeMs)} s</td><td class="muted">${new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td><td><button class="btn small ghost" type="button" data-remove="${escapeHtml(e.roundId)}">Remove</button></td></tr>`,
+            `<tr><td class="nick">${escapeHtml(e.nickname)}</td><td class="mono">${e.solved}</td><td class="mono">${seconds(e.timeMs)} s</td><td class="muted">${new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td><td><button class="btn small ghost" type="button" data-remove="${escapeHtml(e.roundId)}">Remove</button></td></tr>`,
         )
         .join('')}</tbody></table>`
     : `<p class="muted">No results yet.</p>`;

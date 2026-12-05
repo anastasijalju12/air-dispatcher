@@ -4,18 +4,23 @@
  */
 import {
   AGENTS,
-  CLASSES,
   complexityLevel,
   estimateMs,
+  solveSpeed,
   GRID_COLS,
   GRID_ROWS,
+  pickQuality,
   RoundState,
+  type AgentId,
+  type Assignment,
   type Round,
   type RoundSummary,
   type Task,
 } from '../../shared/rules';
 import { escapeHtml, h, prefersReducedMotion, seconds, vibrate } from './dom';
+import { problemIcon } from './icons';
 import { mascotEl, setMascotView } from './mascot';
+import { line, PERSONALITIES } from './personality';
 
 export interface GameEnd {
   summary: RoundSummary;
@@ -29,8 +34,11 @@ interface Point {
 
 interface CardView {
   el: HTMLDivElement;
-  bar: HTMLElement;
+  /** Progress ring around the cube (stroke-dashoffset 100 = empty, 0 = full). */
+  ring: SVGCircleElement;
   eta: HTMLElement;
+  /** Fuse bar (bugs only). */
+  fuse: HTMLElement | null;
   gone: boolean;
 }
 
@@ -41,11 +49,23 @@ interface Layout {
   fieldH: number;
   cardW: number;
   cardH: number;
+  /** Size of the problem object (cube + ring) inside a card. */
+  cube: number;
   mascotH: number;
   mascotW: number;
 }
 
 const COUNTDOWN_STEP_MS = 750;
+/** A bug whose fuse is this far gone looks impatient, then angry, then blinks. */
+const IMPATIENT_AT = 0.5;
+const ANGRY_AT = 0.75;
+const BLINK_LAST_MS = 3000;
+/** After the explosion, wait this long before showing the result. */
+const END_DELAY_MS = 2200;
+/** An agent idle this long while a bug waits shows "zzz". */
+const BORED_MS = 1500;
+/** Solves this close together build a combo. */
+const COMBO_MS = 3000;
 
 export class Game {
   private readonly root: HTMLElement;
@@ -69,6 +89,12 @@ export class Game {
   private readonly mascots: HTMLDivElement[] = [];
   private readonly paths: SVGPolylineElement[] = [];
   private readonly cards = new Map<number, CardView>();
+  private readonly fxLayer: HTMLDivElement;
+  private readonly says: HTMLDivElement[] = [];
+  private readonly sayTimers: number[] = [];
+  private readonly boredSaid: boolean[] = [];
+  private lastSolveAt = -Infinity;
+  private combo = 0;
 
   private layout!: Layout;
   private startPerf = 0;
@@ -92,7 +118,7 @@ export class Game {
       'game',
       `<header class="hud">
         <div class="hud-cell"><span class="hud-label">Time</span><span class="hud-val mono" data-timer>0.0</span></div>
-        <div class="hud-cell"><span class="hud-label">Solved</span><span class="hud-val mono" data-solved>0/${round.bugCount}</span></div>
+        <div class="hud-cell"><span class="hud-label">Solved</span><span class="hud-val mono" data-solved>0</span></div>
         <div class="hud-cell"><span class="hud-label">Next bug</span><span class="hud-val mono" data-next>-</span></div>
       </header>
       <div class="arena">
@@ -100,6 +126,7 @@ export class Game {
         <svg class="lines" aria-hidden="true"></svg>
         <div class="tray"></div>
         <div class="agents-layer"></div>
+        <div class="fx-layer" aria-hidden="true"></div>
         <div class="hint" aria-live="polite"></div>
         <div class="toast" role="alert"></div>
         <div class="countdown"></div>
@@ -110,6 +137,7 @@ export class Game {
     this.lines = this.el.querySelector('.lines')!;
     this.hintEl = this.el.querySelector('.hint')!;
     this.toastEl = this.el.querySelector('.toast')!;
+    this.fxLayer = this.el.querySelector('.fx-layer')!;
     this.countdownEl = this.el.querySelector('.countdown')!;
     this.timerEl = this.el.querySelector('[data-timer]')!;
     this.solvedEl = this.el.querySelector('[data-solved]')!;
@@ -119,31 +147,37 @@ export class Game {
     const layer = this.el.querySelector<HTMLDivElement>('.agents-layer')!;
     round.team.forEach((member, a) => {
       const info = AGENTS[member.id];
-      const cls = CLASSES[member.cls];
       const slot = h(
         'button',
         'slot',
         `<span class="slot-pad"></span>
          <span class="slot-name">${escapeHtml(info.name)}</span>
-         <span class="slot-class">${cls.label}</span>
-         <span class="slot-stats mono">Walk ${cls.walk} · Solve ${cls.solve}</span>
+         <span class="slot-class">${escapeHtml(info.label)}</span>
+         <span class="slot-stats mono">Walk ${info.walk} · Solve ${solveSpeed(member.id, round.settings)}</span>
          <span class="slot-status">Ready</span>`,
       );
       slot.type = 'button';
       slot.dataset.a = String(a);
       slot.style.setProperty('--agent', info.color);
-      slot.setAttribute('aria-label', `${info.name}, ${cls.label}`);
+      slot.setAttribute('aria-label', `${info.name}, ${info.label}: walk ${info.walk}, solve ${solveSpeed(member.id, round.settings)}`);
       tray.appendChild(slot);
       this.slots.push(slot);
       this.slotStatus.push(slot.querySelector('.slot-status')!);
 
-      const agent = h('div', `agent cls-${member.cls}`, `<div class="bubble"><i></i><i></i><i></i></div><div class="lock">🔒</div>`);
+      const agent = h(
+        'div',
+        `agent agent-${member.id}`,
+        `<div class="bubble"><i></i><i></i><i></i></div><div class="lock">🔒</div><div class="zzz"><i>z</i><i>z</i><i>z</i></div><div class="say"></div>`,
+      );
       agent.style.setProperty('--agent', info.color);
-      const m = mascotEl(member.id, member.cls);
+      const m = mascotEl(member.id);
       agent.appendChild(m);
       layer.appendChild(agent);
       this.agents.push(agent);
       this.mascots.push(m);
+      this.says.push(agent.querySelector<HTMLDivElement>('.say')!);
+      this.sayTimers.push(0);
+      this.boredSaid.push(false);
 
       const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
       poly.setAttribute('stroke', info.color);
@@ -187,6 +221,7 @@ export class Game {
   destroy(): void {
     cancelAnimationFrame(this.raf);
     window.clearTimeout(this.toastTimer);
+    for (const timer of this.sayTimers) window.clearTimeout(timer);
     for (const fn of this.cleanup) fn();
     this.el.remove();
   }
@@ -202,19 +237,23 @@ export class Game {
     const fieldH = H - trayH;
     const colW = W / GRID_COLS;
     const rowH = fieldH / GRID_ROWS;
+    const cardW = Math.min(colW - 12, 170);
+    const cardH = Math.max(40, Math.min(rowH * 0.85 - 2, 96));
     this.layout = {
       W,
       H,
       trayH,
       fieldH,
-      cardW: Math.min(colW - 12, 170),
-      cardH: Math.max(40, Math.min(rowH * 0.85 - 2, 86)),
+      cardW,
+      cardH,
+      cube: Math.round(Math.max(30, Math.min(cardW * 0.62, cardH - 26, 70))),
       mascotH,
       mascotW: Math.round((mascotH * 100) / 120),
     };
     this.arena.style.setProperty('--tray-h', `${trayH}px`);
     this.arena.style.setProperty('--card-w', `${this.layout.cardW}px`);
     this.arena.style.setProperty('--card-h', `${this.layout.cardH}px`);
+    this.arena.style.setProperty('--cube', `${this.layout.cube}px`);
     this.arena.style.setProperty('--mascot-h', `${mascotH}px`);
     this.arena.style.setProperty('--mascot-w', `${this.layout.mascotW}px`);
     this.lines.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -238,28 +277,18 @@ export class Game {
     return { x: ((a + 0.5) * W) / this.round.team.length, y: fieldH + mascotH + 6 };
   }
 
-  /** Where the agent stands (feet) when working on a task: at the card's lower right corner, so the name stays readable. */
+  /** Where the agent stands (feet) when working on a task: right next to the cube, so the name stays readable. */
   private spot(task: Task): Point {
     const c = this.cardCenter(task);
-    return { x: c.x + this.layout.cardW / 2 - this.layout.mascotW * 0.3, y: c.y + this.layout.cardH / 2 + 6 };
+    const { cube, cardH, mascotW, W } = this.layout;
+    // Keep the agent (and its thinking bubble) inside the screen near the right edge.
+    const x = Math.min(c.x + cube / 2 + mascotW * 0.2, W - mascotW * 0.95);
+    return { x, y: c.y - cardH / 2 + cube + 2 };
   }
 
-  /**
-   * Position along an L-shaped path: sideways along the corridor first, then
-   * straight up to the task (reversed on the way back).
-   */
-  private along(from: Point, to: Point, p: number, sidewaysFirst: boolean): { pos: Point; dx: number; dy: number } {
-    const corner = sidewaysFirst ? { x: to.x, y: from.y } : { x: from.x, y: to.y };
-    const l1 = Math.hypot(corner.x - from.x, corner.y - from.y);
-    const l2 = Math.hypot(to.x - corner.x, to.y - corner.y);
-    const total = l1 + l2 || 1;
-    const d = p * total;
-    if (d <= l1 && l1 > 0) {
-      const q = d / l1;
-      return { pos: { x: from.x + (corner.x - from.x) * q, y: from.y + (corner.y - from.y) * q }, dx: corner.x - from.x, dy: corner.y - from.y };
-    }
-    const q = l2 > 0 ? (d - l1) / l2 : 1;
-    return { pos: { x: corner.x + (to.x - corner.x) * q, y: corner.y + (to.y - corner.y) * q }, dx: to.x - corner.x, dy: to.y - corner.y };
+  /** Position on the straight line between two points (diagonal when the task is diagonal from the agent). */
+  private along(from: Point, to: Point, p: number): { pos: Point; dx: number; dy: number } {
+    return { pos: { x: from.x + (to.x - from.x) * p, y: from.y + (to.y - from.y) * p }, dx: to.x - from.x, dy: to.y - from.y };
   }
 
   // --- Time and frames --------------------------------------------------------
@@ -276,21 +305,19 @@ export class Game {
   }
 
   private frame(): void {
-    const t = this.now();
-    const summary = this.state.summary();
-    const done = this.running && summary.complete && t >= summary.timeMs;
-    const shownT = done ? summary.timeMs : t;
+    const now = this.now();
+    // The round ends when the first bug explodes; nothing moves after that.
+    const done = this.running && this.state.isOver(now);
+    const t = done ? this.state.endAt() : now;
 
     // HUD
-    this.timerEl.textContent = seconds(shownT);
-    let solved = 0;
-    for (const task of this.round.tasks) if (task.kind === 'bug' && this.state.taskStatus(task.id, shownT) === 'solved') solved++;
-    this.solvedEl.textContent = `${solved}/${this.round.bugCount}`;
+    this.timerEl.textContent = seconds(t);
+    this.solvedEl.textContent = String(this.state.solvedCount(t));
     const next = this.round.tasks.find((task) => task.kind === 'bug' && task.spawnAt > t);
-    this.nextEl.textContent = next ? `${seconds(next.spawnAt - t)} s` : 'last one';
+    this.nextEl.textContent = next ? `${seconds(next.spawnAt - t)} s` : '-';
 
     if (this.selected !== null && !this.state.isAgentFree(this.selected, t)) this.selected = null;
-    const eff = this.effectiveAgent(t);
+    const eff = done ? null : this.effectiveAgent(t);
 
     this.renderCards(t, eff);
     this.renderAgents(t, eff);
@@ -299,14 +326,16 @@ export class Game {
     if (done && !this.finished) {
       this.finished = true;
       this.el.classList.add('finished');
-      vibrate([40, 60, 40]);
-      window.setTimeout(() => this.onEnd({ summary, state: this.state }), 900);
+      const summary = this.state.summary();
+      if (summary.explodedTask !== null) this.onExploded(this.round.tasks[summary.explodedTask]);
+      window.setTimeout(() => this.onEnd({ summary, state: this.state }), END_DELAY_MS);
     }
   }
 
   private renderCards(t: number, eff: number | null): void {
     const member = eff !== null ? this.round.team[eff] : null;
     for (const task of this.round.tasks) {
+      if (task.spawnAt > t) break; // tasks are sorted by spawn time
       const status = this.state.taskStatus(task.id, t);
       let view = this.cards.get(task.id);
       if (status === 'hidden') continue;
@@ -316,27 +345,51 @@ export class Game {
       }
       if (view.gone) continue;
       const el = view.el;
+      const left = task.expiresAt - t;
       if (status === 'waiting') {
         el.classList.toggle('targetable', member !== null);
-        view.eta.textContent = member ? `${seconds(estimateMs(member, task))}s` : '';
-        el.classList.toggle('expiring', task.expiresAt !== null && task.expiresAt - t < 2000);
+        el.classList.toggle('expiring', left < (task.kind === 'bug' ? BLINK_LAST_MS : 2000));
+        if (task.kind === 'bug') {
+          const est = member ? estimateMs(member, task, this.round.settings) : 0;
+          const late = member !== null && est > left;
+          view.eta.textContent = member ? (late ? `${seconds(est)}s 💥` : `${seconds(est)}s`) : '';
+          view.eta.classList.toggle('late', late);
+          this.renderFuse(task, view, t);
+        } else {
+          view.eta.textContent = member ? `${seconds(estimateMs(member, task, this.round.settings))}s` : '';
+        }
       } else if (status === 'assigned') {
         const asg = this.state.assignments.get(task.id)!;
         if (!el.classList.contains('assigned')) {
           el.classList.add('assigned');
-          el.classList.remove('targetable', 'expiring');
+          el.classList.remove('targetable', 'impatient', 'angry');
+          el.classList.toggle('doomed', !this.state.isSaved(task.id));
           el.style.setProperty('--agent', AGENTS[this.round.team[asg.agent].id].color);
           view.eta.textContent = '';
         }
+        // A saved bug's fuse stops; a doomed one keeps burning.
+        if (el.classList.contains('doomed')) {
+          el.classList.toggle('expiring', left < BLINK_LAST_MS);
+          this.renderFuse(task, view, t);
+        } else el.classList.remove('expiring');
         const p = t < asg.arriveAt ? 0 : Math.min(1, (t - asg.arriveAt) / (asg.solvedAt - asg.arriveAt));
-        view.bar.style.transform = `scaleX(${p})`;
+        view.ring.style.strokeDashoffset = String(100 - p * 100);
       } else {
-        // solved, expired or trapped: animate out, then remove.
+        // solved, expired, trapped or exploded: animate out, then remove.
         view.gone = true;
-        el.classList.remove('targetable', 'assigned');
-        el.classList.add(status);
-        if (status === 'solved') view.bar.style.transform = 'scaleX(1)';
-        window.setTimeout(() => el.remove(), prefersReducedMotion() ? 150 : 650);
+        el.classList.remove('targetable', 'assigned', 'impatient', 'angry', 'expiring', 'doomed');
+        const refused = status === 'expired' && task.kind === 'malicious';
+        if (status === 'exploded') {
+          el.classList.add('exploded');
+          continue; // stays on the field: the round is over
+        }
+        el.classList.add(refused ? 'refused' : status);
+        if (status === 'solved') {
+          view.ring.style.strokeDashoffset = '0';
+          this.onSolved(task, this.state.assignments.get(task.id)!);
+        }
+        if (refused) this.onRefused(task);
+        window.setTimeout(() => el.remove(), prefersReducedMotion() ? 150 : refused ? 1100 : 650);
       }
     }
   }
@@ -346,22 +399,57 @@ export class Game {
     const el = h(
       'div',
       `card lvl-${level}${task.kind === 'malicious' ? ' mal' : ''}`,
-      `<div class="card-bar"><i></i></div>
-       <div class="card-top"><span class="card-icon">${escapeHtml(task.icon)}</span><span class="card-meta mono"><span title="Distance">↕${task.distance}</span><span title="Complexity">⚙${task.complexity}</span></span><b class="card-eta mono"></b></div>
+      `<div class="prob">
+         <div class="halo"></div>
+         <svg class="ring" viewBox="0 0 40 40" aria-hidden="true"><circle class="ring-track" cx="20" cy="20" r="18.5"/><circle class="ring-fill" cx="20" cy="20" r="18.5" pathLength="100"/></svg>
+         <div class="cube-scene" aria-hidden="true"><div class="cube"><i class="f f1"></i><i class="f f2"></i><i class="f f3"></i><i class="f f4"></i><i class="f f5"></i><i class="f f6"></i></div></div>
+         <span class="prob-icon">${problemIcon(task.name, task.icon)}</span>
+       </div>
+       ${task.kind === 'bug' ? '<div class="fuse" aria-hidden="true"><i></i></div>' : ''}
+       <span class="chips mono"><span title="Distance">↕${task.distance}</span><span title="Complexity">⚙${task.complexity}</span></span>
+       <b class="card-eta mono"></b>
        <div class="card-name">${escapeHtml(task.name)}</div>`,
     );
     el.dataset.k = String(task.id);
     el.setAttribute('role', 'button');
     el.setAttribute('aria-label', `${task.name}, distance ${task.distance}, complexity ${task.complexity}`);
+    // Each problem floats and spins a little out of step with the others.
+    el.style.setProperty('--phase', `${-((task.id * 0.37) % 1) * 3}s`);
+    el.style.setProperty('--spin-phase', `${-((task.id * 0.61) % 1) * 8}s`);
     this.placeCard(task, el);
     this.field.appendChild(el);
-    const view: CardView = { el, bar: el.querySelector('.card-bar i')!, eta: el.querySelector('.card-eta')!, gone: false };
+    const view: CardView = {
+      el,
+      ring: el.querySelector<SVGCircleElement>('.ring-fill')!,
+      eta: el.querySelector('.card-eta')!,
+      fuse: el.querySelector('.fuse i'),
+      gone: false,
+    };
     this.cards.set(task.id, view);
     return view;
   }
 
+  /** Fuse bar: shrinks and turns from green to red; the card gets impatient, then angry. */
+  private renderFuse(task: Task, view: CardView, t: number): void {
+    const gone = Math.min(1, Math.max(0, (t - task.spawnAt) / (task.expiresAt - task.spawnAt)));
+    if (view.fuse) {
+      view.fuse.style.transform = `scaleX(${1 - gone})`;
+      view.fuse.style.background = `hsl(${Math.round(130 * (1 - gone))} 85% 52%)`;
+    }
+    view.el.classList.toggle('impatient', gone >= IMPATIENT_AT && gone < ANGRY_AT);
+    view.el.classList.toggle('angry', gone >= ANGRY_AT);
+  }
+
   private renderAgents(t: number, eff: number | null): void {
-    const { mascotW, mascotH } = this.layout;
+    const { mascotW, mascotH, W } = this.layout;
+    let bugWaitingLong = false;
+    for (const task of this.round.tasks) {
+      if (task.spawnAt > t) break;
+      if (task.kind === 'bug' && t - task.spawnAt >= BORED_MS && this.state.taskStatus(task.id, t) === 'waiting') {
+        bugWaitingLong = true;
+        break;
+      }
+    }
     this.round.team.forEach((member, a) => {
       const phase = this.state.agentPhase(a, t);
       const home = this.home(a);
@@ -371,7 +459,7 @@ export class Game {
       if (phase.kind === 'walking' || phase.kind === 'solving' || phase.kind === 'returning') {
         const target = this.spot(this.round.tasks[phase.task]);
         if (phase.kind === 'walking') {
-          const r = this.along(home, target, phase.progress, true);
+          const r = this.along(home, target, phase.progress);
           pos = r.pos;
           if (Math.abs(r.dx) > Math.abs(r.dy)) {
             view = 'side';
@@ -380,7 +468,7 @@ export class Game {
         } else if (phase.kind === 'solving') {
           pos = target;
         } else {
-          const r = this.along(target, home, phase.progress, false);
+          const r = this.along(target, home, phase.progress);
           pos = r.pos;
           if (Math.abs(r.dx) > Math.abs(r.dy)) {
             view = 'side';
@@ -389,8 +477,7 @@ export class Game {
         }
         const poly = this.paths[a];
         if (phase.kind !== 'returning') {
-          const corner = { x: target.x, y: home.y };
-          poly.setAttribute('points', `${home.x},${home.y - 4} ${corner.x},${corner.y - 4} ${target.x},${target.y - 4}`);
+          poly.setAttribute('points', `${home.x},${home.y - 4} ${target.x},${target.y - 4}`);
           poly.style.display = '';
         } else poly.style.display = 'none';
       } else {
@@ -404,6 +491,15 @@ export class Game {
       agent.classList.toggle('moving', phase.kind === 'walking' || phase.kind === 'returning');
       agent.classList.toggle('selected', eff === a);
       agent.classList.toggle('away', phase.kind !== 'idle' && phase.kind !== 'blocked');
+      agent.classList.toggle('near-top', pos.y - mascotH < 48);
+      agent.classList.toggle('near-left', pos.x < 64);
+      agent.classList.toggle('near-right', pos.x > W - 64);
+      const bored = this.running && !this.finished && phase.kind === 'idle' && bugWaitingLong && t - this.state.agentFreeAt(a) >= BORED_MS;
+      agent.classList.toggle('bored', bored);
+      if (bored && !this.boredSaid[a]) {
+        this.boredSaid[a] = true;
+        this.say(a, line(member.id, 'bored'));
+      } else if (!bored) this.boredSaid[a] = false;
 
       const slot = this.slots[a];
       slot.classList.toggle('selected', eff === a);
@@ -423,7 +519,14 @@ export class Game {
     if (this.running && !this.finished) {
       const moves = this.state.moves.length;
       const free = this.state.freeAgents(t).length;
-      const waiting = this.round.tasks.some((task) => task.kind === 'bug' && this.state.taskStatus(task.id, t) === 'waiting');
+      let waiting = false;
+      for (const task of this.round.tasks) {
+        if (task.spawnAt > t) break;
+        if (task.kind === 'bug' && this.state.taskStatus(task.id, t) === 'waiting') {
+          waiting = true;
+          break;
+        }
+      }
       if (eff !== null && (this.selected !== null || moves < 3) && waiting) hint = `${this.state.agentName(eff)}: tap a bug`;
       else if (moves === 0 && free > 1 && waiting) hint = 'Tap an agent below, then a bug';
     }
@@ -469,6 +572,7 @@ export class Game {
       this.toast(this.state.freeAgents(t).length === 0 ? 'All agents are busy. Wait for one to come back.' : 'Tap an agent first.');
       return;
     }
+    const quality = pickQuality(this.state, a, k, t);
     const res = this.state.apply({ a, k, t });
     if (!res.ok) {
       this.toast(res.error.message);
@@ -476,16 +580,130 @@ export class Game {
       return;
     }
     this.selected = null;
+    const task = this.round.tasks[k];
+    const id = this.round.team[a].id;
+    const c = this.cardCenter(task);
     if (res.assignment.malicious) {
       const name = this.state.agentName(a);
       this.toast(`${name} is blocked: that was a malicious task!`, 'danger', 2600);
       vibrate([120, 60, 220]);
-      this.el.classList.remove('alarm');
-      void this.el.offsetWidth; // restart the flash animation
-      this.el.classList.add('alarm');
+      this.restartClass(this.el, 'alarm');
+      this.restartClass(this.arena, 'shake');
+      this.fxBurst(c.x, c.y, '#ff3b4f', 16, 'bad');
+      this.fxText(c.x, c.y - this.layout.cube * 0.6, '☠ Malicious!', 'bad');
+      this.say(a, line(id, 'trapped'), 'bad');
     } else {
       vibrate(12);
+      this.say(a, line(id, 'go'));
+      if (quality?.late) {
+        vibrate([60, 40, 60]);
+        this.fxText(c.x, c.y - this.layout.cube * 0.6, `Too slow! ${this.state.agentName(a)} won't make it 💥`, 'bad');
+      } else if (quality && quality.options > 1) {
+        if (quality.isBest) {
+          this.fxBurst(c.x, c.y, '#ffd34d', 10, 'good');
+          this.fxText(c.x, c.y - this.layout.cube * 0.6, 'Great pick!', 'great');
+        } else {
+          this.fxText(c.x, c.y - this.layout.cube * 0.6, `+${seconds(quality.lossMs)} s vs ${this.state.agentName(quality.bestAgent)}`, 'meh');
+        }
+      }
     }
+  }
+
+  // --- Effects ----------------------------------------------------------------
+
+  private restartClass(el: HTMLElement, cls: string): void {
+    el.classList.remove(cls);
+    void el.offsetWidth; // restart the animation
+    el.classList.add(cls);
+  }
+
+  /** Floating text over the field (rises and fades). */
+  private fxText(x: number, y: number, text: string, kind: 'great' | 'meh' | 'bad' | 'good' | 'combo' | 'plus' | 'boom'): void {
+    const el = h('div', `fx-text ${kind}`);
+    el.textContent = text;
+    this.fxLayer.appendChild(el);
+    // Keep the whole text on screen, also next to the edges.
+    const { W } = this.layout;
+    const half = el.offsetWidth / 2 + 6;
+    el.style.left = `${Math.min(W - half, Math.max(half, x))}px`;
+    el.style.top = `${Math.max(el.offsetHeight / 2 + 8, y)}px`;
+    window.setTimeout(() => el.remove(), 1400);
+  }
+
+  /** A burst of particles. */
+  private fxBurst(x: number, y: number, color: string, count: number, kind: 'good' | 'bad' | 'solve' | 'boom'): void {
+    if (prefersReducedMotion()) return;
+    const el = h('div', `fx-burst ${kind}`);
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.style.setProperty('--c', color);
+    for (let i = 0; i < count; i++) {
+      const p = document.createElement('i');
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const dist = (kind === 'boom' ? 60 : 26) + Math.random() * (kind === 'boom' ? 70 : 26);
+      p.style.setProperty('--dx', `${Math.cos(angle) * dist}px`);
+      p.style.setProperty('--dy', `${Math.sin(angle) * dist}px`);
+      p.style.setProperty('--r', `${Math.round(Math.random() * 360)}deg`);
+      el.appendChild(p);
+    }
+    this.fxLayer.appendChild(el);
+    window.setTimeout(() => el.remove(), 900);
+  }
+
+  /** A short speech bubble over an agent. */
+  private say(a: number, text: string, kind: 'normal' | 'bad' = 'normal'): void {
+    const el = this.says[a];
+    el.textContent = text;
+    el.classList.toggle('bad', kind === 'bad');
+    this.restartClass(el, 'show');
+    window.clearTimeout(this.sayTimers[a]);
+    this.sayTimers[a] = window.setTimeout(() => el.classList.remove('show'), kind === 'bad' ? 2200 : 1500);
+  }
+
+  private cheer(a: number, id: AgentId): void {
+    const m = this.mascots[a];
+    const cls = `cheer-${PERSONALITIES[id].cheer}`;
+    this.restartClass(m, cls);
+    window.setTimeout(() => m.classList.remove(cls), 900);
+  }
+
+  private onSolved(task: Task, asg: Assignment): void {
+    const member = this.round.team[asg.agent];
+    const c = this.cardCenter(task);
+    this.fxBurst(c.x, c.y, AGENTS[member.id].color, 14, 'solve');
+    this.fxText(c.x, c.y - this.layout.cube * 0.5, '+1', 'plus');
+    this.combo = asg.solvedAt - this.lastSolveAt <= COMBO_MS ? this.combo + 1 : 1;
+    this.lastSolveAt = asg.solvedAt;
+    if (this.combo >= 2) {
+      this.fxText(c.x, c.y - this.layout.cube * 1.1, `Combo x${this.combo}!`, 'combo');
+      vibrate([15, 40, 15]);
+    }
+    this.cheer(asg.agent, member.id);
+    this.say(asg.agent, line(member.id, 'done'));
+  }
+
+  /** The round is over: the bug blows up. */
+  private onExploded(task: Task): void {
+    const c = this.cardCenter(task);
+    vibrate([250, 80, 400]);
+    this.restartClass(this.el, 'alarm');
+    this.restartClass(this.arena, 'boom-shake');
+    this.fxBurst(c.x, c.y, '#ff7a1a', 28, 'boom');
+    this.fxBurst(c.x, c.y, '#ffd34d', 18, 'boom');
+    const flash = h('div', 'fx-boom');
+    flash.style.left = `${c.x}px`;
+    flash.style.top = `${c.y}px`;
+    this.fxLayer.appendChild(flash);
+    this.fxText(c.x, c.y - this.layout.cube, '💥 BOOM!', 'boom');
+    this.toast(`"${task.name}" exploded! Game over.`, 'danger', END_DELAY_MS);
+    this.round.team.forEach((m, a) => this.say(a, line(m.id, 'trapped'), 'bad'));
+  }
+
+  private onRefused(task: Task): void {
+    const c = this.cardCenter(task);
+    this.fxBurst(c.x, c.y, '#3ee07a', 12, 'good');
+    this.fxText(c.x, c.y - this.layout.cube * 0.6, '🛡️ Refused: good review!', 'good');
+    vibrate(20);
   }
 
   private bindInput(): void {
@@ -534,7 +752,7 @@ export class Game {
       this.selected = d.agent;
       const member = this.round.team[d.agent];
       d.ghost = h('div', 'drag-ghost');
-      d.ghost.appendChild(mascotEl(member.id, member.cls));
+      d.ghost.appendChild(mascotEl(member.id));
       d.ghost.style.setProperty('--agent', AGENTS[member.id].color);
       document.body.appendChild(d.ghost);
     }

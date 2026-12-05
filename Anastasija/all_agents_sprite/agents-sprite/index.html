@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agenti u restoranu</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: #0b0f1a; color: #e8ecf5; font: 15px/1.4 system-ui, sans-serif;
+  }
+  .wrap { width: min(960px, 96vw); }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  p.hint { margin: 0 0 12px; color: #9aa6bf; }
+  kbd { background: #1d2436; border: 1px solid #2c3550; border-radius: 4px; padding: 1px 6px; }
+
+  #stage {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+    border-radius: 14px; cursor: pointer; user-select: none;
+    /* pod restorana: kockice */
+    background:
+      linear-gradient(#0000 0 0) padding-box,
+      repeating-conic-gradient(#1a2236 0 25%, #151c2d 0 50%) 0 0 / 64px 64px;
+    box-shadow: inset 0 0 0 2px #26304a;
+  }
+  /* zid gore */
+  #stage::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 22%;
+    background: linear-gradient(#2a1f4d, #1c1636); border-bottom: 3px solid #3b2f6e;
+  }
+
+  .table {
+    position: absolute; width: 120px; height: 70px; transform: translate(-50%, -50%);
+    border-radius: 12px; display: grid; place-items: center; text-align: center;
+    font-weight: 600; font-size: 13px; color: #fff;
+    background: #3a2d5c; box-shadow: 0 8px 0 #251c3d, 0 14px 18px #0008;
+    transition: transform .15s;
+  }
+  .table:hover { transform: translate(-50%, -50%) scale(1.05); }
+  .table.served { background: #2f6b4f; box-shadow: 0 8px 0 #1d4532, 0 14px 18px #0008; }
+
+  .marker {
+    position: absolute; width: 18px; height: 8px; border-radius: 50%;
+    border: 2px solid #7cf29a; transform: translate(-50%, -50%);
+    animation: fade .6s ease-out forwards; pointer-events: none;
+  }
+  @keyframes fade { from { opacity: 1; scale: .4; } to { opacity: 0; scale: 1.6; } }
+
+  #status { margin-top: 10px; color: #9aa6bf; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Junie, Claude, ChatGPT i Gemini — agenti u restoranu</h1>
+  <p class="hint">
+    Klik na pod = Junie, <kbd>Shift</kbd>+klik = Claude, <kbd>Alt</kbd>+klik = ChatGPT, <kbd>Ctrl</kbd>+klik = Gemini. Klik na sto = ide agent koji ima manje posla.
+    <kbd>Space</kbd> = svi skaču.
+  </p>
+  <div id="stage"></div>
+  <div id="status"></div>
+</div>
+
+<script type="module">
+  import { SpriteCharacter, startLoop } from './sprite-character.js';
+
+  const stage = document.getElementById('stage');
+  const status = document.getElementById('status');
+  const W = () => stage.clientWidth, H = () => stage.clientHeight;
+  const bounds = { minX: 50, maxX: W() - 50, minY: H() * 0.32, maxY: H() - 10 };
+  const size = Math.round(H() * 0.26);
+
+  const junie = new SpriteCharacter(stage, {
+    sheet: 'assets/junie-walk.png', frame: 256, cols: 4,
+    size, speed: 220, x: W() * 0.1, y: H() * 0.88, bounds,
+  });
+  junie.name = 'Junie';
+  const claude = new SpriteCharacter(stage, {
+    sheet: 'assets/claude-walk.png', frame: 256, cols: 4,
+    size, speed: 200, x: W() * 0.37, y: H() * 0.88, bounds,
+  });
+  claude.name = 'Claude';
+  const chatgpt = new SpriteCharacter(stage, {
+    sheet: 'assets/chatgpt-walk.png', frame: 256, cols: 4,
+    size, speed: 210, x: W() * 0.64, y: H() * 0.88, bounds,
+  });
+  chatgpt.name = 'ChatGPT';
+  const gemini = new SpriteCharacter(stage, {
+    sheet: 'assets/gemini-walk.png', frame: 256, cols: 4,
+    size, speed: 230, x: W() * 0.9, y: H() * 0.88, bounds,
+  });
+  gemini.name = 'Gemini';
+  const agents = [junie, claude, chatgpt, gemini];
+  startLoop(agents);
+
+  const tables = [
+    { label: 'IntelliJ IDEA', x: 0.2, y: 0.45 },
+    { label: 'PyCharm',       x: 0.5, y: 0.42 },
+    { label: 'WebStorm',      x: 0.8, y: 0.45 },
+    { label: 'Kotlin',        x: 0.3, y: 0.7  },
+    { label: 'Air',           x: 0.72, y: 0.7 },
+  ];
+  for (const t of tables) {
+    const el = document.createElement('div');
+    el.className = 'table'; el.textContent = t.label;
+    el.style.left = t.x * 100 + '%'; el.style.top = t.y * 100 + '%';
+    el.style.zIndex = Math.round(t.y * H());
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      // agent sa najmanje posla (trenutni cilj + red)
+      const load = (a) => a.queue.length + (a.target ? 1 : 0);
+      const a = agents.reduce((best, x) => (load(x) < load(best) ? x : best));
+      a.walkTo(t.x * W(), t.y * H() + 60, () => {
+        el.classList.add('served'); a.face('up'); a.celebrate();
+        status.textContent = `${a.name} je uslužio sto: ${t.label}`;
+      });
+      status.textContent = `${a.name} ide ka: ${t.label}`;
+    });
+    stage.appendChild(el);
+  }
+
+  stage.addEventListener('click', (e) => {
+    const r = stage.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    (e.shiftKey ? claude : e.altKey ? chatgpt : (e.ctrlKey || e.metaKey) ? gemini : junie).goNow(x, y);
+    const m = document.createElement('div');
+    m.className = 'marker'; m.style.left = x + 'px'; m.style.top = y + 'px';
+    stage.appendChild(m); setTimeout(() => m.remove(), 650);
+  });
+
+  addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { e.preventDefault(); agents.forEach((a) => a.celebrate()); }
+  });
+  window.agents = agents;
+</script>
+</body>
+</html>

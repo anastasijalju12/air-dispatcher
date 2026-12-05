@@ -1,7 +1,7 @@
 /** /play: home screen -> game -> result screen. */
 import './style.css';
 import { API_VERSION, NICKNAME_MAX, NICKNAME_MIN, normalizeNickname, type PublicConfig, type ScoreRequest } from '../../shared/contract';
-import { AGENTS, CLASSES, generateRound, generateTeam, sanitizeGameSettings, type Round } from '../../shared/rules';
+import { AGENTS, generateRound, generateTeam, reviewRound, sanitizeGameSettings, solveSpeed, type Round, type RoundReview } from '../../shared/rules';
 import { flushQueue, loadConfig, loadScreen, onQueuedResult, pendingCount, startQueueSync, submitScore, type SubmitOutcome } from './api';
 import { $, escapeHtml, h, randomId, randomSeed, seconds } from './dom';
 import { Game, type GameEnd } from './game';
@@ -39,17 +39,16 @@ function teamHtml(): HTMLElement {
   const wrap = h('div', 'team');
   for (const member of generateTeam(roundSeed())) {
     const info = AGENTS[member.id];
-    const cls = CLASSES[member.cls];
     const card = h(
       'div',
       'team-card',
       `<div class="team-mascot"></div>
        <div class="team-name">${escapeHtml(info.name)}</div>
-       <div class="team-class">${cls.label}</div>
-       <div class="team-stats mono"><span>Walk ${cls.walk}</span><span>Solve ${cls.solve}</span></div>`,
+       <div class="team-class">${escapeHtml(info.label)}</div>
+       <div class="team-stats mono"><span>Walk ${info.walk}</span><span>Solve ${solveSpeed(member.id, sanitizeGameSettings(config))}</span></div>`,
     );
     card.style.setProperty('--agent', info.color);
-    card.querySelector('.team-mascot')!.appendChild(mascotEl(member.id, member.cls, 'idle-bob'));
+    card.querySelector('.team-mascot')!.appendChild(mascotEl(member.id, 'idle-bob'));
     wrap.appendChild(card);
   }
   return wrap;
@@ -68,7 +67,7 @@ async function showHome(): Promise<void> {
     'home',
     `<header class="home-head">
        <h1 class="logo">Air <span>Dispatcher</span></h1>
-       <p class="tagline">Dispatch the AI agents from JetBrains Air to the bugs and fix everything as fast as you can.</p>
+       <p class="tagline">Dispatch the AI agents from JetBrains Air to the bugs and fix them before they explode.</p>
      </header>
      <section class="panel team-panel">
        <div class="team-head"><h2 data-team-title></h2><button type="button" class="btn ghost small" data-reroll>Draw other agents</button></div>
@@ -85,9 +84,10 @@ async function showHome(): Promise<void> {
        <h2>How to play</h2>
        <ol>
          <li>Tap an agent at the bottom, then a bug. Or drag the agent onto the bug.</li>
-         <li>Light weight agents walk fast but solve slowly. Heavy weight agents walk slowly but solve fast.</li>
-         <li>When an agent is selected, every bug shows how long it would take them.</li>
-         <li>Your score is the time until the last bug is solved. Less is better.</li>
+         <li>Bugs keep coming, faster and faster. Each one has a fuse: if it is not solved in time, it <b>explodes</b> and the game is over.</li>
+         <li>Every agent is different: Junie runs fast but solves slowly, Claude walks slowly but solves fast.</li>
+         <li>When an agent is selected, every bug shows how long it would take them. 💥 means they would be too late.</li>
+         <li>Your score is the number of bugs solved. On a tie, the faster player wins.</li>
          <li class="warn">Watch out for malicious tasks: do not assign them, or you will block the agent.</li>
        </ol>
      </section>
@@ -150,7 +150,7 @@ async function renderTop5(home: HTMLElement): Promise<void> {
     }
     box.innerHTML = `<ol class="mini-board">${data.leaderboard
       .slice(0, 5)
-      .map((e) => `<li><span class="nick">${escapeHtml(e.nickname)}</span><span class="mono">${seconds(e.timeMs)} s</span></li>`)
+      .map((e) => `<li><span class="nick">${escapeHtml(e.nickname)}</span><span class="mono">${e.solved} 🐞 · ${seconds(e.timeMs)} s</span></li>`)
       .join('')}</ol>`;
   } catch {
     box.innerHTML = `<p class="muted">The leaderboard is not available right now. The game works without it.</p>`;
@@ -179,6 +179,7 @@ function startGame(nickname: string): void {
       settings,
       dailyChallenge: config.dailyChallenge,
       moves: end.state.moves,
+      clientSolved: end.summary.solved,
       clientTimeMs: end.summary.timeMs,
     };
     showResult(round, end, req);
@@ -204,31 +205,58 @@ function outcomeHtml(outcome: SubmitOutcome | null): string {
   return parts.join('');
 }
 
+/** "How good were your picks": the consequences of the player's choices, in numbers. */
+function reviewHtml(review: RoundReview): string {
+  const items: string[] = [];
+  if (review.choices > 0) {
+    const ratio = review.bestPicks / review.choices;
+    items.push(
+      `<div class="review-item ${ratio >= 0.7 ? 'good' : 'meh'}"><b class="mono">${review.bestPicks}/${review.choices}</b><span>best picks</span></div>`,
+      `<div class="review-item ${review.slowPickLossMs === 0 ? 'good' : 'meh'}"><b class="mono">~${seconds(review.slowPickLossMs)} s</b><span>lost to slower picks</span></div>`,
+    );
+  }
+  const totalBad = review.trapped + review.refused;
+  if (totalBad > 0) {
+    items.push(
+      `<div class="review-item ${review.refused > 0 ? 'good' : 'meh'}"><b class="mono">${review.refused} 🛡️</b><span>malicious tasks refused</span></div>`,
+      `<div class="review-item ${review.trapped > 0 ? 'bad' : 'good'}"><b class="mono">${review.trapped}</b><span>${review.trapped ? `fell for it · agents blocked ${seconds(review.trappedLossMs, 0)} s` : 'fell for malicious tasks'}</span></div>`,
+    );
+  }
+  let note: string;
+  if (totalBad === 0) note = 'No malicious tasks showed up this round.';
+  else if (review.trapped > 0) note = 'Read every task before you send an agent. In Air, reviewing what agents do is your job.';
+  else if (review.choices > 0 && review.bestPicks / review.choices < 0.7) note = 'Watch the times on the bugs when an agent is selected: they show who finishes first.';
+  else note = 'Great reviewing: you left every malicious task alone.';
+  return `<div class="review">${items.join('')}</div><p class="review-note">${note}</p>`;
+}
+
 function showResult(round: Round, end: GameEnd, req: ScoreRequest): void {
   app.innerHTML = '';
   const { summary } = end;
-  const totalBad = summary.maliciousIgnored + summary.maliciousTrapped;
+  const review = reviewRound(round, end.state.moves);
   const view = h(
     'main',
     'result',
     `<section class="result-head">
-       <p class="muted">Your time</p>
-       <p class="big-time mono">${seconds(summary.timeMs)}<small> s</small></p>
+       <p class="muted">Bugs solved</p>
+       <p class="big-score mono">${summary.solved}<small> 🐞</small></p>
+       <p class="score-sub">${
+         summary.explodedTask !== null ? `💥 "${escapeHtml(round.tasks[summary.explodedTask].name)}" exploded after ${seconds(summary.durationMs)} s` : `You lasted ${seconds(summary.durationMs)} s`
+       }${summary.solved ? ` · last fix at <span class="mono">${seconds(summary.timeMs)} s</span>` : ''}</p>
        <div class="outcome" data-outcome>${outcomeHtml(null)}</div>
      </section>
      <section class="panel">
        <h2>Your team</h2>
        <div class="result-team">${round.team
-         .map((m, i) => `<div class="result-agent" data-i="${i}" style="--agent:${AGENTS[m.id].color}"><div class="ra-mascot"></div><div><b>${escapeHtml(AGENTS[m.id].name)}</b><span>${CLASSES[m.cls].label}</span><span class="mono">${summary.solvedBy[i]} solved</span></div></div>`)
+         .map((m, i) => `<div class="result-agent" data-i="${i}" style="--agent:${AGENTS[m.id].color}"><div class="ra-mascot"></div><div><b>${escapeHtml(AGENTS[m.id].name)}</b><span>${escapeHtml(AGENTS[m.id].label)}</span><span class="mono">${summary.solvedBy[i]} solved</span></div></div>`)
          .join('')}</div>
-       <p class="malicious-stats">${
-         totalBad === 0
-           ? 'No malicious tasks showed up this round.'
-           : `Malicious tasks: <b class="ok">${summary.maliciousIgnored} ignored correctly</b>, <b class="${summary.maliciousTrapped ? 'bad' : 'ok'}">${summary.maliciousTrapped} fell for it</b>.`
-       }</p>
+     </section>
+     <section class="panel">
+       <h2>How good were your picks?</h2>
+       ${reviewHtml(review)}
      </section>
      <section class="panel tip">
-       <p><b>Tip:</b> give far, easy bugs to the light weight agent, and near, hard bugs to the heavy weight agent.</p>
+       <p><b>Tip:</b> send fast walkers to far, easy bugs and deep thinkers to near, hard bugs. Watch the fuses: the bug closest to exploding comes first.</p>
      </section>
      <section class="panel cta">
        <h2>This is how JetBrains Air works</h2>
@@ -240,7 +268,7 @@ function showResult(round: Round, end: GameEnd, req: ScoreRequest): void {
   app.appendChild(view);
   view.querySelectorAll<HTMLElement>('.result-agent').forEach((el) => {
     const m = round.team[Number(el.dataset.i)];
-    el.querySelector('.ra-mascot')!.appendChild(mascotEl(m.id, m.cls, 'idle-bob'));
+    el.querySelector('.ra-mascot')!.appendChild(mascotEl(m.id, 'idle-bob'));
   });
   $('[data-again]', view).addEventListener('click', () => {
     if (!config.dailyChallenge) seed = randomSeed();

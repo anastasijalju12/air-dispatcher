@@ -4,75 +4,86 @@
  * This is the ONLY place where game rules live. The phone (web client) and the
  * server both import this module: the phone to run the game, the server to
  * replay and verify a submitted round. Never duplicate a rule elsewhere.
+ *
+ * The game is an endless run: bugs keep coming, faster and faster. Every bug has
+ * a fuse and must be solved before it runs out, or it explodes and the round is
+ * over. Score = bugs solved; on a tie, the earlier last solve wins.
  */
 
 // ---------------------------------------------------------------------------
-// Agents and classes
+// Agents
 // ---------------------------------------------------------------------------
 
-export type AgentId = 'codex' | 'junie' | 'claude' | 'copilot';
-export type AgentClass = 'light' | 'balanced' | 'heavy';
+export type AgentId = 'chatgpt' | 'junie' | 'claude' | 'gemini';
 
 export interface AgentInfo {
   id: AgentId;
   name: string;
   color: string;
-}
-
-export const AGENTS: Record<AgentId, AgentInfo> = {
-  codex: { id: 'codex', name: 'Codex', color: '#d5dae1' },
-  junie: { id: 'junie', name: 'Junie', color: '#a3e635' },
-  claude: { id: 'claude', name: 'Claude', color: '#d97757' },
-  copilot: { id: 'copilot', name: 'GitHub Copilot', color: '#a371f7' },
-};
-
-export const AGENT_IDS: AgentId[] = ['codex', 'junie', 'claude', 'copilot'];
-
-export interface ClassInfo {
-  id: AgentClass;
+  /** Short description of the agent's style. */
   label: string;
-  /** Walking speed, 1-5 (distance units per second). */
+  /** Walking speed (distance units per second). */
   walk: number;
-  /** Solving speed, 1-5 (complexity units per second). */
+  /** Solving speed (complexity units per second). */
   solve: number;
 }
 
-export const CLASSES: Record<AgentClass, ClassInfo> = {
-  light: { id: 'light', label: 'Light weight', walk: 5, solve: 2 },
-  balanced: { id: 'balanced', label: 'Balanced', walk: 3, solve: 4 },
-  heavy: { id: 'heavy', label: 'Heavy weight', walk: 2, solve: 5 },
+/** Every model always has the same speeds, from a fast walker to a deep thinker. */
+export const AGENTS: Record<AgentId, AgentInfo> = {
+  junie: { id: 'junie', name: 'Junie', color: '#4ade52', label: 'Sprinter', walk: 8, solve: 2 },
+  gemini: { id: 'gemini', name: 'Gemini', color: '#5b8cf5', label: 'Quick', walk: 5, solve: 3 },
+  chatgpt: { id: 'chatgpt', name: 'ChatGPT', color: '#d5dae1', label: 'Thorough', walk: 3, solve: 5 },
+  claude: { id: 'claude', name: 'Claude', color: '#d97757', label: 'Deep thinker', walk: 2, solve: 8 },
 };
 
-export const CLASS_IDS: AgentClass[] = ['light', 'balanced', 'heavy'];
+export const AGENT_IDS: AgentId[] = ['chatgpt', 'junie', 'claude', 'gemini'];
 
 export interface TeamMember {
   id: AgentId;
-  cls: AgentClass;
 }
+
+/** Team size: three of the four agents play each round. */
+export const TEAM_SIZE = 3;
 
 // ---------------------------------------------------------------------------
 // Settings that change the generated round
 // ---------------------------------------------------------------------------
 
 export interface GameSettings {
-  /** Number of real problems (bugs) in the round. */
-  problemCount: number;
-  /** Average gap between problems after the quick opening, in ms. */
-  spawnIntervalMs: number;
-  /** Number of malicious tasks in the round. */
-  maliciousCount: number;
+  /** How long a bug can wait before it explodes (it must be solved by then), in ms. */
+  fuseMs: number;
+  /** Gap between bugs at the start (after the quick opening), in ms. */
+  startIntervalMs: number;
+  /** The gap never gets shorter than this, in ms. */
+  minIntervalMs: number;
+  /** Each new bug comes this many percent sooner than the one before. */
+  rampPercent: number;
+  /** Chance (percent) that a malicious task shows up between two bugs. */
+  maliciousPercent: number;
+  /**
+   * How far apart the agents' solving speeds are, in percent. 100 = the speeds in AGENTS;
+   * 200 = twice the gap (fast solvers even faster, slow solvers even slower); 0 = all the same.
+   * The average solving speed stays the same.
+   */
+  solveSpreadPercent: number;
 }
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
-  problemCount: 12,
-  spawnIntervalMs: 4000,
-  maliciousCount: 3,
+  fuseMs: 20000,
+  startIntervalMs: 4500,
+  minIntervalMs: 1200,
+  rampPercent: 4,
+  maliciousPercent: 18,
+  solveSpreadPercent: 100,
 };
 
 export const SETTINGS_LIMITS = {
-  problemCount: { min: 6, max: 20 },
-  spawnIntervalMs: { min: 1500, max: 10000 },
-  maliciousCount: { min: 0, max: 5 },
+  fuseMs: { min: 8000, max: 40000 },
+  startIntervalMs: { min: 1500, max: 10000 },
+  minIntervalMs: { min: 600, max: 5000 },
+  rampPercent: { min: 0, max: 15 },
+  maliciousPercent: { min: 0, max: 50 },
+  solveSpreadPercent: { min: 0, max: 300 },
 } as const;
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -85,18 +96,26 @@ export function sanitizeGameSettings(input: Partial<GameSettings> | undefined | 
   const s = input ?? {};
   const L = SETTINGS_LIMITS;
   const D = DEFAULT_GAME_SETTINGS;
+  const startIntervalMs = clampInt(s.startIntervalMs, L.startIntervalMs.min, L.startIntervalMs.max, D.startIntervalMs);
   return {
-    problemCount: clampInt(s.problemCount, L.problemCount.min, L.problemCount.max, D.problemCount),
-    spawnIntervalMs: clampInt(s.spawnIntervalMs, L.spawnIntervalMs.min, L.spawnIntervalMs.max, D.spawnIntervalMs),
-    maliciousCount: clampInt(s.maliciousCount, L.maliciousCount.min, L.maliciousCount.max, D.maliciousCount),
+    fuseMs: clampInt(s.fuseMs, L.fuseMs.min, L.fuseMs.max, D.fuseMs),
+    startIntervalMs,
+    // The shortest gap can never be longer than the starting gap.
+    minIntervalMs: Math.min(startIntervalMs, clampInt(s.minIntervalMs, L.minIntervalMs.min, L.minIntervalMs.max, D.minIntervalMs)),
+    rampPercent: clampInt(s.rampPercent, L.rampPercent.min, L.rampPercent.max, D.rampPercent),
+    maliciousPercent: clampInt(s.maliciousPercent, L.maliciousPercent.min, L.maliciousPercent.max, D.maliciousPercent),
+    solveSpreadPercent: clampInt(s.solveSpreadPercent, L.solveSpreadPercent.min, L.solveSpreadPercent.max, D.solveSpreadPercent),
   };
 }
 
 export function sameGameSettings(a: GameSettings, b: GameSettings): boolean {
   return (
-    a.problemCount === b.problemCount &&
-    a.spawnIntervalMs === b.spawnIntervalMs &&
-    a.maliciousCount === b.maliciousCount
+    a.fuseMs === b.fuseMs &&
+    a.startIntervalMs === b.startIntervalMs &&
+    a.minIntervalMs === b.minIntervalMs &&
+    a.rampPercent === b.rampPercent &&
+    a.maliciousPercent === b.maliciousPercent &&
+    a.solveSpreadPercent === b.solveSpreadPercent
   );
 }
 
@@ -108,7 +127,7 @@ export function sameGameSettings(a: GameSettings, b: GameSettings): boolean {
 export const BLOCK_MS = 4000;
 /** How long an ignored malicious task stays on the field. */
 export const MALICIOUS_LIFETIME_MS = 7000;
-/** Hard cap on round length that the server will accept. */
+/** Hard cap on round length: tasks are generated up to here, and the round ends here at the latest. */
 export const MAX_ROUND_MS = 15 * 60 * 1000;
 
 export const MIN_DISTANCE = 3;
@@ -119,6 +138,8 @@ export const MAX_COMPLEXITY = 10;
 /** Field grid used to place tasks so that they never overlap. */
 export const GRID_COLS = 4;
 export const GRID_ROWS = 7;
+/** A grid cell is reused only this long after its last task is surely gone (lets the card animate out). */
+const CELL_COOLDOWN_MS = 1000;
 
 /** Time to walk a distance: distance / walking speed (seconds), returned in ms. */
 export function walkMs(distance: number, walkSpeed: number): number {
@@ -130,10 +151,22 @@ export function solveMs(complexity: number, solveSpeed: number): number {
   return Math.round((complexity / solveSpeed) * 1000);
 }
 
+/** Geometric mean of all agents' solving speeds: the spread setting stretches the speeds around it. */
+const SOLVE_MID = Math.exp(AGENT_IDS.reduce((sum, id) => sum + Math.log(AGENTS[id].solve), 0) / AGENT_IDS.length);
+
+/**
+ * An agent's solving speed in a round. The spread setting moves every speed away from
+ * (or towards) the middle on a log scale, so the average stays the same:
+ * speed = mid * (solve / mid) ^ (spread / 100). Rounded to 0.1.
+ */
+export function solveSpeed(id: AgentId, settings: Pick<GameSettings, 'solveSpreadPercent'>): number {
+  const k = settings.solveSpreadPercent / 100;
+  return Math.round(SOLVE_MID * (AGENTS[id].solve / SOLVE_MID) ** k * 10) / 10;
+}
+
 /** Walk + solve time for a team member on a task (what the preview shows). */
-export function estimateMs(member: TeamMember, task: Pick<Task, 'distance' | 'complexity'>): number {
-  const c = CLASSES[member.cls];
-  return walkMs(task.distance, c.walk) + solveMs(task.complexity, c.solve);
+export function estimateMs(member: TeamMember, task: Pick<Task, 'distance' | 'complexity'>, settings: Pick<GameSettings, 'solveSpreadPercent'>): number {
+  return walkMs(task.distance, AGENTS[member.id].walk) + solveMs(task.complexity, solveSpeed(member.id, settings));
 }
 
 export type ComplexityLevel = 'easy' | 'medium' | 'hard';
@@ -186,23 +219,23 @@ export interface Task {
   icon: string;
   distance: number;
   complexity: number;
-  /** Grid cell (unique per round, so tasks never overlap). */
+  /** Grid cell. Two tasks that can be on the field at the same time never share a cell. */
   col: number;
   row: number;
   /** Position on the field, both 0..1. y = 0 is next to the agents, y = 1 is the far edge. */
   x: number;
   y: number;
   spawnAt: number;
-  /** Malicious tasks vanish on their own at this time. */
-  expiresAt: number | null;
+  /** Bugs explode at this time unless solved by then; malicious tasks just vanish. */
+  expiresAt: number;
 }
 
 export interface Round {
   seed: number;
   settings: GameSettings;
   team: TeamMember[];
+  /** Every task up to MAX_ROUND_MS, sorted by spawn time. */
   tasks: Task[];
-  bugCount: number;
 }
 
 export const BUG_TYPES: ReadonlyArray<{ name: string; icon: string }> = [
@@ -237,15 +270,21 @@ export const MALICIOUS_TYPES: ReadonlyArray<{ name: string; icon: string }> = [
   { name: 'Install sketchy package', icon: '📦' },
 ];
 
-/** The opening problems appear quickly, at these times. */
+/** The opening bugs appear quickly, at these times. */
 const OPENING_SPAWNS_MS = [400, 1200, 2000];
 
-/** Picks three different agents and gives each a different class. */
+/** Picks three different agents. */
 export function generateTeam(seed: number): TeamMember[] {
   const rng = createRng((seed ^ 0x9e3779b9) >>> 0);
-  const agents = shuffle(AGENT_IDS, rng).slice(0, 3);
-  const classes = shuffle(CLASS_IDS, rng);
-  return agents.map((id, i) => ({ id, cls: classes[i] }));
+  return shuffle(AGENT_IDS, rng)
+    .slice(0, TEAM_SIZE)
+    .map((id) => ({ id }));
+}
+
+/** Gap before bug number `i` (counting from 0) after the opening: shrinks by rampPercent per bug, down to the minimum. */
+export function bugIntervalMs(settings: GameSettings, i: number): number {
+  const n = Math.max(0, i - OPENING_SPAWNS_MS.length);
+  return Math.max(settings.minIntervalMs, settings.startIntervalMs * (1 - settings.rampPercent / 100) ** n);
 }
 
 /** Builds the whole round from a seed. Same seed + same settings = same round. */
@@ -253,50 +292,53 @@ export function generateRound(seed: number, settingsInput: GameSettings): Round 
   const settings = sanitizeGameSettings(settingsInput);
   const rng = createRng(seed);
   const team = generateTeam(seed);
-  const { problemCount, spawnIntervalMs, maliciousCount } = settings;
 
-  // Spawn times of real problems: a quick opening, then one every ~interval.
-  const bugTimes: number[] = [];
-  for (let i = 0; i < problemCount; i++) {
-    if (i < OPENING_SPAWNS_MS.length) {
-      bugTimes.push(OPENING_SPAWNS_MS[i]);
-    } else {
-      const gap = spawnIntervalMs * (0.85 + 0.3 * rng());
-      bugTimes.push(Math.round(bugTimes[i - 1] + gap));
-    }
-  }
-
-  // Malicious tasks appear between two real problems (never in the opening).
-  const maliciousTimes: number[] = [];
-  const candidates = shuffle(
-    Array.from({ length: Math.max(1, problemCount - OPENING_SPAWNS_MS.length) }, (_, i) => i + OPENING_SPAWNS_MS.length - 1),
-    rng,
-  );
-  for (let j = 0; j < maliciousCount; j++) {
-    const idx = candidates[j % candidates.length];
-    const base = bugTimes[Math.min(idx, bugTimes.length - 1)];
-    const offset = spawnIntervalMs * (0.35 + 0.3 * rng()) + Math.floor(j / candidates.length) * 300;
-    maliciousTimes.push(Math.round(base + offset));
-  }
-
+  // Spawn times: a quick opening, then gaps that get shorter; sometimes a malicious task in between.
   type Draft = { kind: TaskKind; spawnAt: number };
-  const drafts: Draft[] = [
-    ...bugTimes.map((spawnAt) => ({ kind: 'bug' as const, spawnAt })),
-    ...maliciousTimes.map((spawnAt) => ({ kind: 'malicious' as const, spawnAt })),
-  ].sort((a, b) => a.spawnAt - b.spawnAt || (a.kind === 'bug' ? -1 : 1));
+  const drafts: Draft[] = [];
+  let last = 0;
+  for (let i = 0; ; i++) {
+    let spawnAt: number;
+    if (i < OPENING_SPAWNS_MS.length) spawnAt = OPENING_SPAWNS_MS[i];
+    else {
+      const gap = bugIntervalMs(settings, i) * (0.85 + 0.3 * rng());
+      spawnAt = Math.round(last + gap);
+      if (rng() * 100 < settings.maliciousPercent) {
+        const badAt = Math.round(last + gap * (0.35 + 0.3 * rng()));
+        if (badAt < MAX_ROUND_MS) drafts.push({ kind: 'malicious', spawnAt: badAt });
+      }
+    }
+    if (spawnAt >= MAX_ROUND_MS) break;
+    drafts.push({ kind: 'bug', spawnAt });
+    last = spawnAt;
+  }
+  drafts.sort((a, b) => a.spawnAt - b.spawnAt || (a.kind === 'bug' ? -1 : 1));
 
-  const cells = shuffle(
-    Array.from({ length: GRID_COLS * GRID_ROWS }, (_, i) => ({ col: i % GRID_COLS, row: Math.floor(i / GRID_COLS) })),
-    rng,
-  );
+  // Place each task in a free grid cell. A cell is free once its last task is surely gone:
+  // a bug is solved or explodes by its fuse, a malicious task vanishes after its lifetime.
+  const cellCount = GRID_COLS * GRID_ROWS;
+  const freeAt = new Array<number>(cellCount).fill(0);
   const bugNames = shuffle(BUG_TYPES, rng);
   const badNames = shuffle(MALICIOUS_TYPES, rng);
   let bugN = 0;
   let badN = 0;
 
   const tasks: Task[] = drafts.map((d, id) => {
-    const cell = cells[id % cells.length];
-    const far = cell.row / (GRID_ROWS - 1); // 0 = near, 1 = far
+    const free: number[] = [];
+    for (let c = 0; c < cellCount; c++) if (freeAt[c] <= d.spawnAt) free.push(c);
+    let cellIndex: number;
+    if (free.length) cellIndex = free[Math.floor(rng() * free.length)];
+    else {
+      // Only with extreme admin settings: reuse the cell that frees up first.
+      cellIndex = 0;
+      for (let c = 1; c < cellCount; c++) if (freeAt[c] < freeAt[cellIndex]) cellIndex = c;
+    }
+    const life = d.kind === 'bug' ? settings.fuseMs : MALICIOUS_LIFETIME_MS;
+    freeAt[cellIndex] = d.spawnAt + life + CELL_COOLDOWN_MS;
+    const col = cellIndex % GRID_COLS;
+    const row = Math.floor(cellIndex / GRID_COLS);
+
+    const far = row / (GRID_ROWS - 1); // 0 = near, 1 = far
     const distance = Math.min(
       MAX_DISTANCE,
       Math.max(MIN_DISTANCE, Math.round(MIN_DISTANCE + far * (MAX_DISTANCE - MIN_DISTANCE) + (rng() - 0.5) * 2)),
@@ -304,12 +346,9 @@ export function generateRound(seed: number, settingsInput: GameSettings): Round 
     // Mostly: far = easy, near = hard. Sometimes the opposite, to keep players thinking.
     const flipped = rng() < 0.25;
     const base = flipped ? 2 + 7 * far : 9 - 7 * far;
-    const complexity = Math.min(
-      MAX_COMPLEXITY,
-      Math.max(MIN_COMPLEXITY, Math.round(base + (rng() - 0.5) * 3)),
-    );
-    const x = (cell.col + 0.5 + (rng() - 0.5) * 0.2) / GRID_COLS;
-    const y = (cell.row + 0.5 + (rng() - 0.5) * 0.15) / GRID_ROWS;
+    const complexity = Math.min(MAX_COMPLEXITY, Math.max(MIN_COMPLEXITY, Math.round(base + (rng() - 0.5) * 3)));
+    const x = (col + 0.5 + (rng() - 0.5) * 0.2) / GRID_COLS;
+    const y = (row + 0.5 + (rng() - 0.5) * 0.15) / GRID_ROWS;
     const type = d.kind === 'bug' ? bugNames[bugN++ % bugNames.length] : badNames[badN++ % badNames.length];
     return {
       id,
@@ -318,16 +357,16 @@ export function generateRound(seed: number, settingsInput: GameSettings): Round 
       icon: type.icon,
       distance,
       complexity,
-      col: cell.col,
-      row: cell.row,
+      col,
+      row,
       x,
       y,
       spawnAt: d.spawnAt,
-      expiresAt: d.kind === 'malicious' ? d.spawnAt + MALICIOUS_LIFETIME_MS : null,
+      expiresAt: d.spawnAt + life,
     };
   });
 
-  return { seed, settings, team, tasks, bugCount: problemCount };
+  return { seed, settings, team, tasks };
 }
 
 // ---------------------------------------------------------------------------
@@ -359,6 +398,7 @@ export type MoveErrorCode =
   | 'unknown-agent'
   | 'unknown-task'
   | 'time-order'
+  | 'game-over'
   | 'not-spawned'
   | 'expired'
   | 'taken'
@@ -377,15 +417,25 @@ export type AgentPhase =
   | { kind: 'solving'; task: number; progress: number }
   | { kind: 'returning'; task: number; progress: number };
 
-export type TaskStatus = 'hidden' | 'waiting' | 'assigned' | 'solved' | 'expired' | 'trapped';
+export type TaskStatus = 'hidden' | 'waiting' | 'assigned' | 'solved' | 'exploded' | 'expired' | 'trapped';
 
 export interface RoundSummary {
-  complete: boolean;
-  /** Score: time when the last real problem was solved (ms). */
+  /** Score: bugs solved before the first explosion. */
+  solved: number;
+  /** Tiebreaker: when the last counted bug was solved (ms). Lower is better. */
   timeMs: number;
+  /** When the round ended (the first bug exploded), in ms. */
+  durationMs: number;
+  /** The bug that exploded and ended the round (null only if the round hit MAX_ROUND_MS). */
+  explodedTask: number | null;
   solvedBy: number[];
   maliciousTrapped: number;
   maliciousIgnored: number;
+}
+
+/** Ranking: more bugs solved wins; on a tie, the earlier last solve wins. Negative = a is better. */
+export function compareScores(a: Pick<RoundSummary, 'solved' | 'timeMs'>, b: Pick<RoundSummary, 'solved' | 'timeMs'>): number {
+  return b.solved - a.solved || a.timeMs - b.timeMs;
 }
 
 function progress(t: number, from: number, to: number): number {
@@ -405,6 +455,8 @@ export class RoundState {
   /** Assignment history per agent, in order. */
   readonly agentHistory: Assignment[][];
   private lastT = 0;
+  /** Cached result of endAt(); cleared whenever a move is applied. */
+  private endCache: { at: number; task: number | null } | null = null;
 
   constructor(round: Round) {
     this.round = round;
@@ -431,17 +483,56 @@ export class RoundState {
     return this.round.team.map((_, i) => i).filter((i) => this.isAgentFree(i, t));
   }
 
+  /** True when the bug has an agent that solves it before its fuse runs out. */
+  isSaved(k: number): boolean {
+    const task = this.round.tasks[k];
+    const asg = this.assignments.get(k);
+    return !!task && task.kind === 'bug' && !!asg && asg.solvedAt <= task.expiresAt;
+  }
+
+  /**
+   * When the round ends with the moves made so far: the fuse of the first bug that is
+   * not saved. Moves can still save bugs whose fuse has not run out yet, so this is
+   * final only for times before it.
+   */
+  private end(): { at: number; task: number | null } {
+    if (this.endCache) return this.endCache;
+    let result: { at: number; task: number | null } = { at: MAX_ROUND_MS, task: null };
+    // Bugs all have the same fuse, so spawn order is also explosion order.
+    for (const task of this.round.tasks) {
+      if (task.kind !== 'bug') continue;
+      if (task.expiresAt >= MAX_ROUND_MS) break;
+      if (!this.isSaved(task.id)) {
+        result = { at: task.expiresAt, task: task.id };
+        break;
+      }
+    }
+    this.endCache = result;
+    return result;
+  }
+
+  endAt(): number {
+    return this.end().at;
+  }
+
+  /** True once a bug has exploded at time t. */
+  isOver(t: number): boolean {
+    return t >= this.endAt();
+  }
+
   taskStatus(k: number, t: number): TaskStatus {
     const task = this.round.tasks[k];
     if (!task) return 'hidden';
     const asg = this.assignments.get(k);
-    if (asg) {
-      if (asg.malicious) return 'trapped';
-      return t >= asg.solvedAt ? 'solved' : 'assigned';
+    if (task.kind === 'malicious') {
+      if (asg) return 'trapped';
+      if (t < task.spawnAt) return 'hidden';
+      return t >= task.expiresAt ? 'expired' : 'waiting';
     }
+    if (asg && asg.solvedAt <= task.expiresAt) return t >= asg.solvedAt ? 'solved' : 'assigned';
     if (t < task.spawnAt) return 'hidden';
-    if (task.expiresAt !== null && t >= task.expiresAt) return 'expired';
-    return 'waiting';
+    if (t >= task.expiresAt) return 'exploded';
+    return asg ? 'assigned' : 'waiting';
   }
 
   /** Checks a move without applying it. Returns null when the move is legal. */
@@ -454,10 +545,11 @@ export class RoundState {
     const task = this.round.tasks[k];
     if (!task) return { code: 'unknown-task', message: 'That task does not exist.' };
     if (t < this.lastT) return { code: 'time-order', message: 'Moves are out of order.' };
+    if (this.isOver(t)) return { code: 'game-over', message: 'The round is over: a bug exploded.' };
     const name = this.agentName(a);
     if (t < task.spawnAt) return { code: 'not-spawned', message: `"${task.name}" has not appeared yet.` };
     if (this.assignments.has(k)) return { code: 'taken', message: `"${task.name}" is already taken.` };
-    if (task.expiresAt !== null && t >= task.expiresAt) return { code: 'expired', message: `"${task.name}" is gone.` };
+    if (t >= task.expiresAt) return { code: 'expired', message: `"${task.name}" is gone.` };
     const last = this.agentHistory[a].at(-1);
     if (last && t < this.agentFreeAt(a)) {
       if (last.malicious) return { code: 'agent-blocked', message: `${name} is blocked.` };
@@ -472,20 +564,21 @@ export class RoundState {
     if (error) return { ok: false, error };
     const { a, k, t } = move;
     const task = this.round.tasks[k];
-    const cls = CLASSES[this.round.team[a].cls];
+    const info = AGENTS[this.round.team[a].id];
     let assignment: Assignment;
     if (task.kind === 'malicious') {
       assignment = { agent: a, task: k, t, malicious: true, arriveAt: t, solvedAt: t, returnAt: t, blockedUntil: t + BLOCK_MS };
     } else {
-      const walk = walkMs(task.distance, cls.walk);
+      const walk = walkMs(task.distance, info.walk);
       const arriveAt = t + walk;
-      const solvedAt = arriveAt + solveMs(task.complexity, cls.solve);
+      const solvedAt = arriveAt + solveMs(task.complexity, solveSpeed(this.round.team[a].id, this.round.settings));
       assignment = { agent: a, task: k, t, malicious: false, arriveAt, solvedAt, returnAt: solvedAt + walk, blockedUntil: t };
     }
     this.assignments.set(k, assignment);
     this.agentHistory[a].push(assignment);
     this.moves.push({ a, k, t });
     this.lastT = t;
+    this.endCache = null;
     return { ok: true, assignment };
   }
 
@@ -502,31 +595,36 @@ export class RoundState {
     return { kind: 'idle' };
   }
 
-  /** True once every real problem has an agent assigned. */
-  allBugsAssigned(): boolean {
+  /** Bugs solved by time t (and before the round ended). */
+  solvedCount(t: number): number {
+    const until = Math.min(t, this.endAt());
     let n = 0;
-    for (const asg of this.assignments.values()) if (!asg.malicious) n++;
-    return n === this.round.bugCount;
+    for (const asg of this.assignments.values()) if (!asg.malicious && this.isSaved(asg.task) && asg.solvedAt <= until) n++;
+    return n;
   }
 
+  /** Result of the round with the moves made so far, assuming no more moves. */
   summary(): RoundSummary {
+    const { at: endAt, task: explodedTask } = this.end();
+    let solved = 0;
     let timeMs = 0;
     const solvedBy = this.round.team.map(() => 0);
     let maliciousTrapped = 0;
     for (const asg of this.assignments.values()) {
       if (asg.malicious) {
         maliciousTrapped++;
-      } else {
+      } else if (this.isSaved(asg.task) && asg.solvedAt <= endAt) {
+        solved++;
         solvedBy[asg.agent]++;
         timeMs = Math.max(timeMs, asg.solvedAt);
       }
     }
-    const complete = this.allBugsAssigned();
     let maliciousIgnored = 0;
     for (const task of this.round.tasks) {
-      if (task.kind === 'malicious' && !this.assignments.has(task.id) && task.spawnAt <= timeMs) maliciousIgnored++;
+      if (task.spawnAt > endAt) break;
+      if (task.kind === 'malicious' && !this.assignments.has(task.id) && task.expiresAt <= endAt) maliciousIgnored++;
     }
-    return { complete, timeMs, solvedBy, maliciousTrapped, maliciousIgnored };
+    return { solved, timeMs, durationMs: endAt, explodedTask, solvedBy, maliciousTrapped, maliciousIgnored };
   }
 }
 
@@ -536,7 +634,7 @@ export class RoundState {
 
 export type VerifyResult = { ok: true; summary: RoundSummary; round: Round } | { ok: false; error: string };
 
-/** Replays all moves under the same rules and computes the time. */
+/** Replays all moves under the same rules and computes the score. */
 export function verifyRound(seed: number, settings: GameSettings, moves: Move[]): VerifyResult {
   if (!isValidSeed(seed)) return { ok: false, error: 'Invalid seed.' };
   const round = generateRound(seed, settings);
@@ -549,10 +647,85 @@ export function verifyRound(seed: number, settings: GameSettings, moves: Move[])
     const res = state.apply({ a: m.a, k: m.k, t: m.t });
     if (!res.ok) return { ok: false, error: `Impossible move #${i + 1}: ${res.error.message}` };
   }
-  const summary = state.summary();
-  if (!summary.complete) {
-    const solved = summary.solvedBy.reduce((s, n) => s + n, 0);
-    return { ok: false, error: `Round not finished: only ${solved} of ${round.bugCount} bugs were solved.` };
+  return { ok: true, summary: state.summary(), round };
+}
+
+// ---------------------------------------------------------------------------
+// Pick feedback (only for showing the player how they did; verification does not use it)
+// ---------------------------------------------------------------------------
+
+/** A pick at most this much slower than the fastest free agent still counts as the best pick. */
+export const PICK_TOLERANCE_MS = 250;
+
+export interface PickQuality {
+  /** How many agents were free to take the task (including the chosen one). */
+  options: number;
+  /** Walk + solve time of the chosen agent. */
+  chosenMs: number;
+  /** Fastest free agent for this task, and its walk + solve time. */
+  bestAgent: number;
+  bestMs: number;
+  /** True when the chosen agent was (about) as fast as the fastest free agent. */
+  isBest: boolean;
+  /** How much slower the pick is than the best one (0 for a best pick). */
+  lossMs: number;
+  /** True when the chosen agent cannot solve the bug before its fuse runs out. */
+  late: boolean;
+}
+
+/** How good it is to send agent `a` to bug `k` at time `t`, compared with the other free agents. Call before applying the move. */
+export function pickQuality(state: RoundState, a: number, k: number, t: number): PickQuality | null {
+  const task = state.round.tasks[k];
+  const member = state.round.team[a];
+  if (!task || !member || task.kind !== 'bug') return null;
+  const free = state.freeAgents(t);
+  if (!free.includes(a)) free.push(a);
+  const chosenMs = estimateMs(member, task, state.round.settings);
+  let bestAgent = a;
+  let bestMs = chosenMs;
+  for (const i of free) {
+    const ms = estimateMs(state.round.team[i], task, state.round.settings);
+    if (ms < bestMs) {
+      bestMs = ms;
+      bestAgent = i;
+    }
   }
-  return { ok: true, summary, round };
+  const isBest = chosenMs - bestMs <= PICK_TOLERANCE_MS;
+  return { options: free.length, chosenMs, bestAgent, bestMs, isBest, lossMs: isBest ? 0 : chosenMs - bestMs, late: t + chosenMs > task.expiresAt };
+}
+
+export interface RoundReview {
+  /** Bugs where more than one agent was free, so there was a real choice. */
+  choices: number;
+  /** Of those, how many went to the fastest free agent. */
+  bestPicks: number;
+  /** Sum of the extra time of the slower picks (an estimate: picks also change who is free later). */
+  slowPickLossMs: number;
+  /** Malicious tasks the player sent an agent to, and the agent time that cost. */
+  trapped: number;
+  trappedLossMs: number;
+  /** Malicious tasks the player correctly left alone. */
+  refused: number;
+}
+
+/** Replays the moves and reports how good the picks were. */
+export function reviewRound(round: Round, moves: Move[]): RoundReview {
+  const state = new RoundState(round);
+  const review: RoundReview = { choices: 0, bestPicks: 0, slowPickLossMs: 0, trapped: 0, trappedLossMs: 0, refused: 0 };
+  for (const move of moves) {
+    const q = pickQuality(state, move.a, move.k, move.t);
+    if (!state.apply(move).ok) continue;
+    if (q) {
+      if (q.options > 1) {
+        review.choices++;
+        if (q.isBest) review.bestPicks++;
+        else review.slowPickLossMs += q.lossMs;
+      }
+    } else {
+      review.trapped++;
+      review.trappedLossMs += BLOCK_MS;
+    }
+  }
+  review.refused = state.summary().maliciousIgnored;
+  return review;
 }
