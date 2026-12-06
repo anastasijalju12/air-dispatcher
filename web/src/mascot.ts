@@ -60,3 +60,14 @@ export function setMascotView(el: HTMLElement, view: MascotView, faceLeft = fals
   if (el.dataset.view !== view) el.dataset.view = view;
   el.classList.toggle('face-left', view === 'side' && faceLeft);
 }
+
+/**
+ * The booth mascot dancing (web/public/mascot/dance.webp: 3 x 3 poses of 192 px).
+ * It welcomes players in the intro and celebrates on the result screen. Styles: .dance-mascot.
+ */
+export function danceMascotEl(extraClass = ''): HTMLDivElement {
+  const el = document.createElement('div');
+  el.className = `dance-mascot ${extraClass}`.trim();
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}

@@ -1,15 +1,18 @@
 /**
  * Music and sound effects, played with Web Audio. Files live in web/public/sounds.
  *
- * Phones only allow sound after a tap, so unlockAudio() must be called from a
- * tap / submit handler (the "Start" button does it). Everything here fails
- * silently: the game works the same without sound.
+ * Phones only allow sound after a tap: unlockAudio() runs on the first tap
+ * anywhere on the page (and the "Start" button calls it too). Music asked for
+ * before that tap starts as soon as it happens. Everything here fails silently:
+ * the game works the same without sound.
  */
 import { loadBinary } from './api';
 
-export type SoundId = 'music-start' | 'music-fast' | 'solved' | 'game-over';
+export type SoundId = 'music-menu' | 'music-start' | 'music-fast' | 'solved' | 'game-over';
 
+/** In download order: the intro (menu music) comes first. */
 const FILES: Record<SoundId, string> = {
+  'music-menu': '/sounds/music-menu.mp3',
   'music-start': '/sounds/music-start.mp3',
   'music-fast': '/sounds/music-fast.mp3',
   solved: '/sounds/solved.mp3',
@@ -78,9 +81,29 @@ function buffer(id: SoundId): Promise<AudioBuffer | null> {
   return p;
 }
 
-/** Starts downloading all sounds, so they are ready when the round starts. */
+/** Starts downloading all sounds, so they are ready when needed, and unlocks audio on the first tap. */
 export function preloadSounds(): void {
   for (const id of Object.keys(FILES) as SoundId[]) void buffer(id);
+  unlockOnFirstTap();
+}
+
+let unlockListening = false;
+
+/** Phones keep audio locked until a tap: unlock on the first one, wherever it lands. */
+function unlockOnFirstTap(): void {
+  if (unlockListening) return;
+  unlockListening = true;
+  const events = ['pointerdown', 'touchend', 'click', 'keydown'] as const;
+  const stop = () => {
+    for (const e of events) document.removeEventListener(e, onTap, true);
+  };
+  const onTap = () => {
+    if (ctx?.state === 'running') return stop();
+    unlockAudio();
+    // resume() is async: stop listening once the audio is really running.
+    void ctx?.resume().then(() => ctx?.state === 'running' && stop()).catch(() => undefined);
+  };
+  for (const e of events) document.addEventListener(e, onTap, true);
 }
 
 /** Call from a tap / submit handler: phones keep audio locked until then. */
@@ -159,6 +182,31 @@ export function isMuted(): boolean {
   return muted;
 }
 
+const muteListeners = new Set<() => void>();
+
+/**
+ * A 🔊 / 🔇 button that turns all sound on and off (remembered on the phone).
+ * Every such button on the page stays in sync.
+ */
+export function soundToggle(className: string): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  let wasConnected = false;
+  const show = () => {
+    // Forget buttons whose screen is gone.
+    if (btn.isConnected) wasConnected = true;
+    else if (wasConnected) muteListeners.delete(show);
+    btn.textContent = muted ? '🔇' : '🔊';
+    btn.setAttribute('aria-label', muted ? 'Sound off. Tap to turn it on.' : 'Sound on. Tap to turn it off.');
+    btn.setAttribute('aria-pressed', String(muted));
+  };
+  show();
+  muteListeners.add(show);
+  btn.addEventListener('click', () => setMuted(!muted));
+  return btn;
+}
+
 export function setMuted(value: boolean): void {
   muted = value;
   try {
@@ -170,5 +218,8 @@ export function setMuted(value: boolean): void {
     const now = ctx.currentTime;
     master.gain.cancelScheduledValues(now);
     master.gain.setValueAtTime(value ? 0 : 1, now);
+  }
+  for (const show of muteListeners) {
+    show();
   }
 }

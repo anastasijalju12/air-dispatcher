@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agenti popravljaju servise</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: start center; padding: 16px 0 40px;
+    background: #0b0f1a; color: #e8ecf5; font: 15px/1.45 system-ui, sans-serif;
+  }
+  .wrap { width: min(1100px, 97vw); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.hint { margin: 0 0 12px; color: #9aa6bf; font-size: 14px; }
+  p.hint b { color: #e8ecf5; }
+
+  .btn {
+    font: 700 15px system-ui, sans-serif; color: #1b1b2f; border: 2.5px solid #1b1b2f;
+    border-radius: 10px; padding: 9px 18px; cursor: pointer; box-shadow: 0 3px 0 #1b1b2f; background: #c9d1e3;
+  }
+  .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #1b1b2f; }
+  .btn.go { background: #4CC764; }
+
+  .hud { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 10px; }
+  .hud input {
+    font: 16px system-ui, sans-serif; padding: 8px 10px; border-radius: 10px; width: 190px;
+    border: 2px solid #2c3550; background: #151c2d; color: #fff;
+  }
+  .timer { font: 800 28px/1 ui-monospace, monospace; color: #fff; min-width: 110px; }
+  .pill { color: #9aa6bf; }
+  .pill b { color: #fff; }
+
+  #stage {
+    position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden;
+    border-radius: 14px; user-select: none;
+    background: repeating-conic-gradient(#1a2236 0 25%, #151c2d 0 50%) 0 0 / 64px 64px;
+    box-shadow: inset 0 0 0 2px #26304a;
+  }
+  #stage::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 14%;
+    background: linear-gradient(#2a1f4d, #1c1636); border-bottom: 3px solid #3b2f6e;
+  }
+  /* zaključano tokom odbrojavanja: scena ostaje u boji, samo klikovi ne prolaze */
+  #stage.locked { cursor: not-allowed; }
+
+  .pad { position: absolute; transform: translate(-50%, -50%); pointer-events: none; transition: filter .2s; }
+  .pad.sel { filter: brightness(1.3) drop-shadow(0 0 10px #F5C542); }
+  .card {
+    position: absolute; transform: translateX(-50%); pointer-events: none; z-index: 2;
+    background: rgba(11, 15, 26, .85); border: 2px solid #2c3550; border-radius: 10px; padding: 4px 8px;
+    line-height: 1.35; white-space: nowrap;
+  }
+  .card .nm { font-weight: 800; text-align: center; }
+  .card .row { display: flex; align-items: center; gap: 6px; color: #9aa6bf; }
+  .card .row span:first-child { width: 4.2em; }
+  .pip { display: inline-block; width: .62em; height: .62em; border-radius: 50%; margin-right: 2px; background: #2c3550; }
+  .ring {
+    position: absolute; left: 0; top: 0; border-radius: 50%; border: 3px solid #F5C542;
+    transform: translate(-50%, -50%); box-shadow: 0 0 12px #F5C542; opacity: 0; transition: opacity .15s;
+    animation: pulse 1s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { scale: 1.12; } }
+
+  .overlay {
+    position: absolute; inset: 0; z-index: 100000; display: grid; place-items: center;
+    background: rgba(8, 10, 20, .78); text-align: center; padding: 16px; overflow: auto;
+  }
+  .overlay.hide { display: none; }
+  .overlay .box { max-width: 620px; }
+  .overlay .kick { color: #F5C542; font-weight: 800; letter-spacing: .02em; margin-bottom: 4px; }
+  .overlay h2 { margin: 0 0 6px; font-size: clamp(20px, 3vw, 30px); }
+  .overlay p { margin: 0 0 14px; color: #c9d1e3; }
+  .overlay .big { font: 800 clamp(30px, 6vw, 54px)/1.1 ui-monospace, monospace; color: #7CF29A; margin: 6px 0 10px; }
+  /* odbrojavanje: providno, broj gore u traci da se servisi lepo vide */
+  .overlay.count { background: transparent; place-items: start center; padding-top: 1%; cursor: not-allowed; }
+  .overlay.count .box { display: flex; align-items: center; gap: 14px; max-width: none; }
+  .overlay.count .kick { margin: 0; text-align: right; line-height: 1.3; }
+  .overlay.count .kick span { display: block; color: #c9d1e3; font-weight: 600; }
+  .overlay.count .num {
+    font: 900 clamp(36px, 7vw, 72px)/1 ui-monospace, monospace; color: #fff; min-width: 1.2em;
+    text-shadow: 0 4px 0 #1b1b2f, 0 0 24px rgba(245, 197, 66, .7); animation: pop .5s ease-out;
+  }
+  @keyframes pop { from { transform: scale(1.5); opacity: 0; } }
+  .scores { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 6px 0 12px; }
+  .sc { background: #151c2d; border: 2px solid #2c3550; border-radius: 12px; padding: 8px 14px; min-width: 130px; }
+  .sc small { display: block; color: #9aa6bf; }
+  .sc b { font: 800 22px ui-monospace, monospace; }
+  .plan { text-align: left; background: #111727; border: 1px solid #26304a; border-radius: 12px; padding: 10px 14px; margin: 0 auto 14px; max-width: 520px; }
+  .plan h4 { margin: 0 0 6px; font-size: 14px; color: #c9d1e3; }
+  .plan div { padding: 2px 0; font-size: 14px; }
+  .plan .who { display: inline-block; min-width: 5.2em; font-weight: 800; }
+  .plan .t { color: #9aa6bf; font-family: ui-monospace, monospace; }
+
+  /* maskota štanda: pleše na početnom ekranu i posle svake runde */
+  .ovwrap { display: flex; align-items: center; justify-content: center; gap: clamp(8px, 3vw, 28px); }
+  .mascot {
+    flex: none; width: clamp(90px, 18vw, 190px); aspect-ratio: 1;
+    background: url("assets/mascot-dance.webp") 0 0 / 300% 300% no-repeat;
+    animation: bob .36s ease-in-out infinite alternate;
+  }
+  @keyframes bob { to { transform: translateY(-6px); } }
+  .overlay.count .mascot { display: none; }
+  @media (max-width: 560px) {
+    .ovwrap { gap: 8px; } .mascot { width: 64px; }
+    .overlay { padding: 8px; } .overlay h2 { font-size: 17px; } .overlay p { font-size: 12px; margin-bottom: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .mascot { animation: none; } }
+  #msg { min-height: 1.4em; margin-top: 8px; color: #F5C542; font-size: 14px; }
+
+  .bottom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 12px; }
+  @media (max-width: 700px) { .bottom { grid-template-columns: minmax(0, 1fr); } }
+  .panel { background: #111727; border: 1px solid #26304a; border-radius: 12px; padding: 12px 14px; }
+  .panel h3 { margin: 0 0 8px; font-size: 15px; }
+  ol.board { margin: 0; padding-left: 1.6em; }
+  ol.board li { padding: 3px 0; border-bottom: 1px solid #1d2436; }
+  ol.board li > div { display: flex; justify-content: space-between; gap: 10px; }
+  ol.board li.me { color: #7CF29A; font-weight: 700; }
+  ol.board .t { font-family: ui-monospace, monospace; }
+  .empty { color: #6f7a93; }
+  details summary { cursor: pointer; font-weight: 700; }
+  .set { display: grid; grid-template-columns: auto auto; gap: 8px 12px; align-items: center; margin: 10px 0; }
+  .set input, table.stats input { width: 64px; padding: 5px 7px; border-radius: 8px; border: 1px solid #2c3550; background: #151c2d; color: #fff; font-size: 15px; }
+  table.stats { border-collapse: collapse; margin: 6px 0 10px; }
+  table.stats td, table.stats th { padding: 3px 8px; text-align: left; }
+  .note { color: #6f7a93; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Agenti popravljaju servise</h1>
+  <p class="hint">
+    Dve runde. Pre svake teče odbrojavanje od <b>5 sekundi</b> — pogledaj servise i smisli plan. Onda klikni agenta, pa servis.
+    Agenti rade <b>istovremeno</b> — popravi sve što brže. <b>Brzina</b> = koliko brzo agent hoda,
+    <b>umeće</b> = koliko brzo popravlja: popravka traje oko <b>0,9 s × kompleksnost ÷ umeće</b>.
+  </p>
+
+  <div class="hud">
+    <input id="name" maxlength="20" placeholder="Ime igrača" autocomplete="off">
+    <button class="btn go" id="start">Nova igra</button>
+    <div class="timer" id="timer">0.0 s</div>
+    <div class="pill">Runda: <b id="roundNo">–</b></div>
+    <div class="pill">Preostalo: <b id="left">–</b></div>
+  </div>
+
+  <div id="stage">
+    <div class="overlay" id="overlay">
+      <div class="ovwrap">
+        <div class="mascot" id="mascot" aria-hidden="true"></div>
+        <div class="box" id="ovBox"></div>
+      </div>
+    </div>
+  </div>
+  <div id="msg"></div>
+
+  <div class="bottom">
+    <div class="panel">
+      <h3>Najbolji rezultati (zbir obe runde)</h3>
+      <ol class="board" id="board"></ol>
+      <div class="note" id="boardNote"></div>
+    </div>
+    <div class="panel">
+      <details>
+        <summary>Podešavanja za operatera</summary>
+        <div class="set">
+          <label for="count1">Servisa u 1. rundi</label><input id="count1" type="number" min="2" max="8" value="4">
+          <label for="count2">Servisa u 2. rundi</label><input id="count2" type="number" min="2" max="8" value="7">
+          <label for="seed">Raspored br.</label><input id="seed" type="number" min="1" max="999" value="1">
+          <label for="cd">Odbrojavanje (s)</label><input id="cd" type="number" min="0" max="15" value="5">
+        </div>
+        <p class="note">Isti raspored = isti servisi za sve igrače, da takmičenje bude fer.
+          Tabela se vodi posebno za svaku kombinaciju podešavanja.</p>
+        <table class="stats" id="statsTable"></table>
+        <button class="btn" id="clearBoard">Obriši tabelu</button>
+      </details>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+  import { SpriteCharacter, startLoop } from './sprite-character.js';
+  import { TaskMachine } from './task-machine.js';
+
+  /* ================= PODEŠAVANJA ================= */
+  // Osobine agenata (1-5). Zbir je isti (7) da nijedan ne bude najbolji u svemu.
+  const AGENTS = [
+    { name: 'Junie',   key: 'junie',   color: '#4CC764', speed: 4, skill: 3 },
+    { name: 'Claude',  key: 'claude',  color: '#E0895A', speed: 2, skill: 5 },
+    { name: 'ChatGPT', key: 'chatgpt', color: '#D9DEE8', speed: 3, skill: 4 },
+    { name: 'Gemini',  key: 'gemini',  color: '#8C7CFF', speed: 5, skill: 2 },
+  ];
+  const FIX_SECONDS_PER_POINT = 0.9;                       // popravka = 0.9 s × kompleksnost ÷ umeće
+  const MIN_FIX = 0.4;                                     // najkraća popravka (i za kompleksnost 0)
+  const fixSeconds = (c, skill) => Math.max(MIN_FIX, FIX_SECONDS_PER_POINT * c / skill);
+  const walkSpeed = (speed) => H() * (0.12 + 0.09 * speed); // px/s, raste sa brzinom 1-5
+  const BOARD_KEY = 'boothbait-leaderboard-v2';
+  const LETTERS = 'ABCDEFGH';
+
+  /* ================= SCENA ================= */
+  const $ = (id) => document.getElementById(id);
+  const stage = $('stage');
+  const W = () => stage.clientWidth, H = () => stage.clientHeight;
+  const size = Math.round(H() * 0.17);
+  const ZONE = { top: H() * 0.31, bottom: H() * 0.56 };
+  const padW = H() * 0.2, padH = padW * (281 / 439), padY = H() * 0.73;
+  const fs = Math.max(9, Math.min(13, H() * 0.024));
+
+  const agents = AGENTS.map((cfg, i) => {
+    const px = W() * (0.14 + i * 0.24);
+    const pad = document.createElement('img');
+    pad.src = `assets/pad-${cfg.key}.webp`; pad.className = 'pad'; pad.draggable = false; pad.alt = '';
+    pad.style.cssText += `left:${px}px;top:${padY}px;width:${padW}px;z-index:1;`;
+    stage.appendChild(pad);
+
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.style.cssText += `left:${px}px;top:${padY + padH * 0.55}px;font-size:${fs}px;`;
+    stage.appendChild(card);
+
+    const home = { x: px, y: padY + padH * 0.1 };
+    const a = new SpriteCharacter(stage, {
+      sheet: `assets/${cfg.key}-walk.webp`, frame: 256, cols: 4, size, speed: walkSpeed(cfg.speed),
+      work: { sheet: `assets/${cfg.key}-work.webp`, frame: 256, cols: 4, count: 8, fps: 10, facing: 'right' },
+      x: home.x, y: home.y,
+    });
+    Object.assign(a, { cfg, name: cfg.name, task: null, home, pad, card });
+
+    a.ring = document.createElement('div'); a.ring.className = 'ring';
+    a.ring.style.width = size * 0.75 + 'px'; a.ring.style.height = size * 0.22 + 'px';
+    a.root.prepend(a.ring);
+
+    for (const el of [a.sprite, a.workSprite]) {
+      el.style.pointerEvents = 'auto'; el.style.cursor = 'pointer';
+      el.addEventListener('click', (e) => { e.stopPropagation(); select(a); });
+    }
+    renderCard(a);
+    return a;
+  });
+  startLoop(agents);
+  // overlay uvek na vrhu (agenti se dodaju posle njega)
+  stage.appendChild($('overlay'));
+
+  function pips(n, color) {
+    return Array.from({ length: 5 }, (_, i) =>
+      `<i class="pip" style="${i < n ? `background:${color}` : ''}"></i>`).join('');
+  }
+  function renderCard(a) {
+    a.card.innerHTML =
+      `<div class="nm"></div>` +
+      `<div class="row"><span>Brzina</span>${pips(a.cfg.speed, '#5EC8FF')}</div>` +
+      `<div class="row"><span>Umeće</span>${pips(a.cfg.skill, '#F5C542')}</div>`;
+    a.card.querySelector('.nm').textContent = a.name;
+    a.speed = walkSpeed(a.cfg.speed);
+  }
+
+  /* ================= IZBOR AGENTA ================= */
+  let selected = null;
+  function select(a) {
+    if (state !== 'running') return;
+    if (a.task) { say(`${a.name} je zauzet — sačekaj da završi.`); return; }
+    selected = selected === a ? null : a;
+    for (const x of agents) {
+      x.ring.style.opacity = x === selected ? 1 : 0;
+      x.pad.classList.toggle('sel', x === selected);
+    }
+    say(selected ? `Izabran ${selected.name} (brzina ${selected.cfg.speed}, umeće ${selected.cfg.skill}). Klikni servis.` : '');
+  }
+  function clearSelection() { if (selected) { const s = selected; selected = null; s.ring.style.opacity = 0; s.pad.classList.remove('sel'); } }
+  function say(t) { $('msg').textContent = t; }
+
+  /* ================= RASPORED SERVISA ================= */
+  function rng(seed) {
+    return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  function layout(count, seed) {
+    const r = rng(seed * 7919 + count * 31);
+    const slots = [];
+    for (const fy of [0, 1]) for (const fx of [0.13, 0.37, 0.63, 0.87])
+      slots.push({ x: W() * fx, y: fy ? ZONE.bottom : ZONE.top });
+    for (let i = slots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [slots[i], slots[j]] = [slots[j], slots[i]]; }
+    const bands = [[0, 5], [6, 10], [11, 15]];             // podjednako lakih, srednjih i teških
+    const off = Math.floor(r() * 3);
+    return slots.slice(0, count)
+      .map((s, i) => {
+        const [lo, hi] = bands[(i + off) % 3];
+        return { x: s.x + (r() - 0.5) * W() * 0.05, y: s.y + (r() - 0.5) * H() * 0.04,
+                 complexity: lo + Math.floor(r() * (hi - lo + 1)) };
+      })
+      .sort((p, q) => (p.y > q.y + H() * 0.1) - (q.y > p.y + H() * 0.1) || p.x - q.x)   // slova idu redom: gore levo -> dole desno
+      .map((m, i) => ({ ...m, label: LETTERS[i] }));
+  }
+
+  /* ================= NAJBOLJE MOGUĆE REŠENJE =================
+     Tačan minimum (bez vremena reakcije igrača): proba sve podele servisa među agentima
+     i sve redoslede. Vreme agenta = hodanje + popravke; runda traje koliko najsporiji agent. */
+  function optimalPlan(ms) {
+    const n = ms.length, FULL = (1 << n) - 1;
+    // mesto gde agent staje kod servisa zavisi od strane sa koje dolazi
+    const spot = (m, fromX) => { const side = fromX < m.x ? -1 : 1; return { x: m.x + side * m.width * 0.42, y: m.y + 6 }; };
+    const best = agents.map((a) => {
+      // dp[mask][last][side] = najkraće vreme da agent završi `mask`, poslednji je `last`
+      const K = (mask, last, side) => (mask * n + last) * 2 + side;
+      const dp = new Float64Array((FULL + 1) * n * 2).fill(Infinity), par = new Int32Array((FULL + 1) * n * 2).fill(-1);
+      const pos = (last, side) => ({ x: ms[last].x + (side ? 1 : -1) * ms[last].width * 0.42, y: ms[last].y + 6 });
+      for (let j = 0; j < n; j++) {
+        const s = spot(ms[j], a.home.x), side = s.x > ms[j].x ? 1 : 0;
+        dp[K(1 << j, j, side)] = Math.hypot(s.x - a.home.x, s.y - a.home.y) / a.speed + fixSeconds(ms[j].complexity, a.cfg.skill);
+      }
+      for (let mask = 1; mask <= FULL; mask++) for (let last = 0; last < n; last++) for (let sd = 0; sd < 2; sd++) {
+        const cur = dp[K(mask, last, sd)]; if (cur === Infinity) continue;
+        const p = pos(last, sd);
+        for (let j = 0; j < n; j++) {
+          if (mask & (1 << j)) continue;
+          const s = spot(ms[j], p.x), side = s.x > ms[j].x ? 1 : 0;
+          const t = cur + Math.hypot(s.x - p.x, s.y - p.y) / a.speed + fixSeconds(ms[j].complexity, a.cfg.skill);
+          const k = K(mask | (1 << j), j, side);
+          if (t < dp[k]) { dp[k] = t; par[k] = K(mask, last, sd); }
+        }
+      }
+      // najbolje vreme i redosled za svaki podskup
+      const time = new Float64Array(FULL + 1).fill(Infinity), endKey = new Int32Array(FULL + 1).fill(-1);
+      time[0] = 0;
+      for (let mask = 1; mask <= FULL; mask++) for (let last = 0; last < n; last++) for (let sd = 0; sd < 2; sd++) {
+        const k = K(mask, last, sd); if (dp[k] < time[mask]) { time[mask] = dp[k]; endKey[mask] = k; }
+      }
+      const order = (mask) => { const out = []; let k = endKey[mask];
+        while (k >= 0) { out.unshift(Math.floor(k / 2) % n); k = par[k]; } return out; };
+      return { time, order };
+    });
+    // podela servisa: f[i][S] = najbolje "najsporije vreme" kad prvih i agenata radi skup S
+    let f = best[0].time.slice(), choice = [best[0].time.map((_, S) => S)];
+    for (let i = 1; i < agents.length; i++) {
+      const g = new Float64Array(FULL + 1).fill(Infinity), ch = new Int32Array(FULL + 1);
+      for (let S = 0; S <= FULL; S++) {
+        for (let T = S; ; T = (T - 1) & S) {                // T = deo koji radi agent i
+          const v = Math.max(f[S ^ T], best[i].time[T]);
+          if (v < g[S]) { g[S] = v; ch[S] = T; }
+          if (T === 0) break;
+        }
+      }
+      f = g; choice.push(ch);
+    }
+    // rekonstrukcija plana
+    const plan = []; let S = FULL;
+    for (let i = agents.length - 1; i >= 0; i--) {
+      const T = i === 0 ? S : choice[i][S];
+      plan[i] = { agent: agents[i], order: T ? best[i].order(T) : [], time: best[i].time[T] };
+      S ^= T;
+    }
+    return { time: f[FULL], plan };
+  }
+
+  /* ================= TOK IGRE ================= */
+  let state = 'idle';            // idle | countdown | running | between | done
+  let round = 0, machines = [], total = 0, fixed = 0, t0 = 0, player = '';
+  let results = [];              // po rundi: { time, opt, plan, labels }
+  let cdTimer = null;
+
+  const counts = () => [1, 2].map((r) => Math.min(8, Math.max(2, +$(`count${r}`).value || (r === 1 ? 4 : 7))));
+  const seedVal = () => Math.max(1, +$('seed').value || 1);
+
+  function newGame() {
+    player = $('name').value.trim() || `Igrač ${Math.floor(Math.random() * 900 + 100)}`;
+    results = [];
+    startRound(1);
+  }
+
+  function resetScene() {
+    machines.forEach((m) => m.destroy()); machines = [];
+    clearSelection();
+    for (const a of agents) {
+      a.queue = []; a.target = null; a.task = null; a.stopWork();
+      a.x = a.home.x; a.y = a.home.y; a.face('down');
+    }
+  }
+
+  function startRound(r) {
+    round = r;
+    resetScene();
+    const count = counts()[r - 1];
+    const ms = layout(count, seedVal() * 10 + r).map(addMachine);
+    total = count; fixed = 0;
+    const opt = optimalPlan(ms);
+    results[r - 1] = { opt: opt.time, plan: opt.plan, labels: ms.map((m) => m.label), comp: ms.map((m) => m.complexity) };
+    updateHud(0);
+    countdown(Math.max(0, Math.round(+$('cd').value || 0)), () => {
+      state = 'running'; t0 = performance.now();
+      say(`Runda ${r}: kreni! Klikni agenta, pa servis.`);
+    });
+  }
+
+  // odbrojavanje: scena se vidi, ali klikovi ne rade dok ne dođe do 0
+  function countdown(sec, done) {
+    state = 'countdown';
+    stage.classList.add('locked');
+    clearInterval(cdTimer);
+    let n = sec;
+    const show = () => overlay('count', `
+      <div class="kick">Runda ${round} od 2 · ${total} servisa<span>${n > 0 ? 'Smisli plan…' : 'Sad!'}</span></div>
+      <div class="num" key="${n}">${n > 0 ? n : 'KRENI!'}</div>`);
+    say('Čekaj — igra još nije počela.');
+    show();
+    if (n <= 0) return unlock(done);
+    cdTimer = setInterval(() => {
+      n--; show();
+      if (n <= 0) { clearInterval(cdTimer); setTimeout(() => unlock(done), 450); }
+    }, 1000);
+  }
+  function unlock(done) { stage.classList.remove('locked'); overlay(null); done(); }
+
+  function addMachine({ x, y, complexity, label }) {
+    const m = new TaskMachine(stage, {
+      x, y, complexity, label, sheet: 'assets/machine.webp', width: Math.round(H() * 0.19),
+      onFixed: (mach, agent) => {
+        if (agent) {
+          agent.stopWork(); agent.task = null; agent.celebrate();
+          setTimeout(() => {
+            if (!agent.task && state !== 'countdown') agent.goNow(agent.home.x, agent.home.y, () => agent.face('down'));
+          }, 500);
+        }
+        fixed++;
+        if (state === 'running' && fixed >= total) endRound();
+      },
+      onDone: (mach) => { machines = machines.filter((q) => q !== mach); },
+    });
+    m.sprite.addEventListener('click', (e) => { e.stopPropagation(); onMachineClick(m); });
+    machines.push(m);
+    stage.appendChild($('overlay'));
+    return m;
+  }
+
+  function onMachineClick(m) {
+    if (state !== 'running') return;
+    if (!selected) { say('Prvo klikni agenta koji treba da popravi ovaj servis.'); return; }
+    if (!m.available) { say('Ovaj servis već neko popravlja.'); return; }
+    const a = selected;
+    clearSelection();
+    m.claimedBy = a; a.task = m;
+    const spot = m.workSpot(a.x);
+    a.goNow(spot.x, spot.y, () => {
+      a.face(spot.face);
+      a.startWork();
+      m.startFix(a, fixSeconds(m.complexity, a.cfg.skill));
+    });
+    say(`${a.name} ide na servis ${m.label} (kompleksnost ${m.complexity}).`);
+  }
+
+  function endRound() {
+    const time = (performance.now() - t0) / 1000;
+    results[round - 1].time = time;
+    clearSelection(); updateHud(time); say('');
+    if (round === 1) {
+      state = 'between';
+      setTimeout(() => overlay('result', `
+        <div class="kick">Runda 1 završena</div>
+        ${scoresHtml(time, results[0].opt)}
+        ${planHtml(results[0], 'Najbolje moguće rešenje za rundu 1')}
+        <p>Sledeća runda ima <b>${counts()[1]}</b> servisa.</p>
+        <button class="btn go" data-act="next">Runda 2 →</button>`), 900);
+    } else {
+      state = 'done';
+      const sum = results[0].time + results[1].time, opt = results[0].opt + results[1].opt;
+      const rank = saveScore(player, sum, opt);
+      setTimeout(() => overlay('result', `
+        <div class="kick">Kraj igre</div>
+        <h2>Bravo, ${esc(player)}!</h2>
+        ${scoresHtml(sum, opt, true)}
+        <p>${rank <= 10 ? `<b>${rank}.</b> mesto na tabeli.` : 'Probaj ponovo — može brže!'}
+           Runda 1: ${results[0].time.toFixed(1)} s · Runda 2: ${results[1].time.toFixed(1)} s</p>
+        ${planHtml(results[1], 'Najbolje moguće rešenje za rundu 2')}
+        <button class="btn go" data-act="new">Nova igra</button>`), 900);
+    }
+  }
+
+  function scoresHtml(time, opt, totalRow) {
+    const eff = Math.min(100, Math.round(opt / time * 100));
+    return `<div class="scores">
+      <div class="sc"><small>${totalRow ? 'Tvoje ukupno vreme' : 'Tvoje vreme'}</small><b style="color:#7CF29A">${time.toFixed(1)} s</b></div>
+      <div class="sc"><small>Najbolje moguće</small><b>${opt.toFixed(1)} s</b></div>
+      <div class="sc"><small>Efikasnost</small><b style="color:#F5C542">${eff}%</b></div>
+    </div>`;
+  }
+  function planHtml(res, title) {
+    const rows = res.plan.map((p) => {
+      const steps = p.order.length
+        ? p.order.map((j) => `${res.labels[j]} <span class="t">(⚙${res.comp[j]})</span>`).join(' → ')
+        : '<span class="t">ne radi ništa</span>';
+      return `<div><span class="who" style="color:${p.agent.cfg.color}">${p.agent.name}</span> ${steps}` +
+        (p.order.length ? ` <span class="t">· ${p.time.toFixed(1)} s</span>` : '') + `</div>`;
+    }).join('');
+    return `<div class="plan"><h4>${title}</h4>${rows}</div>`;
+  }
+
+  function overlay(mode, html) {
+    const ov = $('overlay');
+    if (!mode) { ov.classList.add('hide'); return; }
+    ov.classList.remove('hide');
+    ov.classList.toggle('count', mode === 'count');
+    $('ovBox').innerHTML = html;
+  }
+  $('overlay').addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'next') startRound(2);
+    else if (act === 'new' || act === 'start') newGame();
+    e.stopPropagation();
+  });
+  // maskota: 8 plesnih poza (3x3 sheet; donja leva poza je izostavljena jer je oštećena)
+  const DANCE = [0, 1, 2, 3, 4, 5, 7, 8];
+  let danceI = 0;
+  setInterval(() => {
+    if ($('overlay').classList.contains('hide') || $('overlay').classList.contains('count')) return;
+    const f = DANCE[danceI++ % DANCE.length];
+    $('mascot').style.backgroundPosition = `${(f % 3) * 50}% ${Math.floor(f / 3) * 50}%`;
+  }, 190);
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  /* ================= TABELA ================= */
+  const boardId = () => `${seedVal()}-${counts().join('-')}`;
+  function loadBoard() { try { return JSON.parse(localStorage.getItem(BOARD_KEY)) || {}; } catch { return {}; } }
+  function saveScore(name, time, opt) {
+    const all = loadBoard(), id = boardId();
+    const list = all[id] || [];
+    const entry = { name, time: Math.round(time * 10) / 10, eff: Math.min(100, Math.round(opt / time * 100)), at: Date.now() };
+    list.push(entry); list.sort((a, b) => a.time - b.time);
+    all[id] = list.slice(0, 50);
+    try { localStorage.setItem(BOARD_KEY, JSON.stringify(all)); } catch {}
+    renderBoard(entry.at);
+    return list.indexOf(entry) + 1;
+  }
+  function renderBoard(highlightAt) {
+    const list = (loadBoard()[boardId()] || []).slice(0, 10);
+    const ol = $('board'); ol.innerHTML = '';
+    if (!list.length) {
+      const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'Još nema rezultata — budi prvi!';
+      ol.appendChild(li);
+    }
+    for (const e of list) {
+      const li = document.createElement('li'); if (e.at === highlightAt) li.className = 'me';
+      const row = document.createElement('div');
+      const n = document.createElement('span'); n.textContent = e.name;
+      const t = document.createElement('span'); t.className = 't'; t.textContent = `${e.time.toFixed(1)} s · ${e.eff}%`;
+      row.append(n, t); li.appendChild(row); ol.appendChild(li);
+    }
+    const [c1, c2] = counts();
+    $('boardNote').textContent = `Raspored br. ${seedVal()}, runde sa ${c1} i ${c2} servisa. Procenat = koliko si blizu najboljeg mogućeg.`;
+  }
+
+  /* ================= HUD i petlja ================= */
+  function updateHud(fixedTime) {
+    const t = fixedTime ?? (state === 'running' ? (performance.now() - t0) / 1000 : 0);
+    $('timer').textContent = `${t.toFixed(1)} s`;
+    $('roundNo').textContent = round ? `${round} / 2` : '–';
+    $('left').textContent = round ? `${total - fixed} / ${total}` : '–';
+  }
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    for (const m of [...machines]) m.update(dt);
+    if (state === 'running') updateHud();
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  /* ================= OPERATER ================= */
+  function renderStatsTable() {
+    const t = $('statsTable');
+    t.innerHTML = '<tr><th>Agent</th><th>Brzina</th><th>Umeće</th></tr>';
+    for (const a of agents) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td'); td.textContent = a.name; tr.appendChild(td);
+      for (const k of ['speed', 'skill']) {
+        const c = document.createElement('td'), inp = document.createElement('input');
+        Object.assign(inp, { type: 'number', min: 1, max: 5, value: a.cfg[k] });
+        inp.addEventListener('change', () => {
+          a.cfg[k] = Math.min(5, Math.max(1, Math.round(+inp.value || 1))); inp.value = a.cfg[k]; renderCard(a);
+        });
+        c.appendChild(inp); tr.appendChild(c);
+      }
+      t.appendChild(tr);
+    }
+  }
+  renderStatsTable();
+
+  let clearArmed = false;
+  $('clearBoard').addEventListener('click', () => {
+    if (!clearArmed) { clearArmed = true; $('clearBoard').textContent = 'Sigurno? Klikni opet';
+      setTimeout(() => { clearArmed = false; $('clearBoard').textContent = 'Obriši tabelu'; }, 3000); return; }
+    const all = loadBoard(); delete all[boardId()];
+    try { localStorage.setItem(BOARD_KEY, JSON.stringify(all)); } catch {}
+    clearArmed = false; $('clearBoard').textContent = 'Obriši tabelu'; renderBoard();
+  });
+  for (const id of ['seed', 'count1', 'count2']) $(id).addEventListener('change', () => renderBoard());
+
+  $('start').addEventListener('click', newGame);
+  $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') newGame(); });
+  stage.addEventListener('click', () => clearSelection());
+  addEventListener('keydown', (e) => { if (e.code === 'Escape') clearSelection(); });
+
+  overlay('result', `
+    <h2>Spreman?</h2>
+    <p>Dve runde, druga ima više servisa. Pre svake runde teče odbrojavanje od 5 sekundi da smisliš plan.
+       Na kraju vidiš svoje vreme i najbolje moguće rešenje.</p>
+    <button class="btn go" data-act="start">Počni igru</button>`);
+  renderBoard();
+  updateHud();
+  window.game = { agents, machines: () => machines, newGame, startRound, select, onMachineClick,
+    state: () => state, results: () => results, optimalPlan };
+</script>
+</body>
+</html>

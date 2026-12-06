@@ -17,10 +17,11 @@ Posetilac skenira QR kod i na svom telefonu šalje tri AI agenta (od četiri: Ch
 - Kad je agent izabran, svaki bag pokazuje koliko bi mu trebalo; 💥 znači da ne bi stigao na vreme.
 - Vreme do problema = udaljenost / brzina hoda. Vreme rešavanja = složenost / brzina rešavanja. Agent se posle toga vraća u kućicu istom brzinom.
 - Dodir na agenta pa na bag (ili prevlačenje agenta na bag). Ako je slobodan samo jedan agent, dovoljno je dodirnuti bag.
-- Svaki problem je **pokvarena mašina** („JAMMED“). Težina se vidi po boji sjaja i oznake (**zelena** = lako, **žuta** = srednje, **narandžasta** = teško), po broju tačkica na oznaci (1–3), po veličini (teža = veća) i po dimu (srednja pušta paru, teška crni dim). Dok je agent popravlja, zupčanici se vrte i agent radi na njoj; popravljena mašina zasvetli zeleno i nestane.
+- Svaki problem je providna kocka koja se polako okreće i lebdi u krugu. Boja pokazuje težinu: **zelena** = lako, **žuta** = srednje, **narandžasta** = teško. Dok agent radi na bagu, vidi se njegova animacija rada.
 - Agenti kod kuće stoje na svojim platformama na dnu ekrana.
+- Kad posetilac otvori igru (sken QR koda), prvo vidi kratko uputstvo sa maskotom (može se preskočiti dugmetom „Skip“). Ponovo se otvara dugmetom „Show the intro“ na početnom ekranu.
 - Zvuk: `spontano` na početku runde, `fast` kad bagovi počnu da stižu primetno brže (razmak 25% kraći nego na početku), kratak zvuk za svaki rešen bag i `odbijanje` posle eksplozije. Dugme 🔊/🔇 gore desno gasi zvuk (pamti se na telefonu).
-- Zlonamerni zadatak je **crvena mašina koja trepće** (podrazumevano se pojavi između dva baga u 18% slučajeva). Ako ga dodeliš, agent je **blokiran 4 s**. Ako ga ignorišeš, nestaje sam posle 7 s.
+- Zlonamerni zadatak je **crvena kocka koja trepće** (podrazumevano se pojavi između dva baga u 18% slučajeva). Ako ga dodeliš, agent je **blokiran 4 s**. Ako ga ignorišeš, nestaje sam posle 7 s.
 - Agenti idu pravom linijom do problema i nazad (i dijagonalno).
 - **Skor = broj rešenih bagova** pre prve eksplozije. Kod istog broja bolji je onaj ko je poslednji bag rešio ranije.
 - Stari rezultati (iz verzije sa 12 bagova i merenjem vremena) ostaju u dnevniku događaja, ali se ne prikazuju na rang-listi.

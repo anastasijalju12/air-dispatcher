@@ -5,8 +5,9 @@ import { AGENTS, generateRound, generateTeam, reviewRound, sanitizeGameSettings,
 import { flushQueue, loadConfig, loadScreen, onQueuedResult, pendingCount, startQueueSync, submitScore, type SubmitOutcome } from './api';
 import { $, escapeHtml, h, randomId, randomSeed, seconds } from './dom';
 import { Game, type GameEnd } from './game';
-import { mascotEl } from './mascot';
-import { preloadSounds, unlockAudio } from './sound';
+import { introSeen, showIntro } from './intro';
+import { danceMascotEl, mascotEl } from './mascot';
+import { playMusic, preloadSounds, soundToggle, stopMusic, unlockAudio } from './sound';
 
 const NICK_KEY = 'air-dispatcher.nickname';
 const app = $('#app');
@@ -57,10 +58,23 @@ function teamHtml(): HTMLElement {
 
 // --- Home ---------------------------------------------------------------------
 
+function openIntro(): void {
+  showIntro({ settings: sanitizeGameSettings(config) });
+}
+
+/** What the mascot says on the result screen. */
+function mascotLine(solved: number): string {
+  if (solved === 0) return 'Boom! Try again, you got this!';
+  if (solved < 10) return 'Nice start! One more round?';
+  if (solved < 25) return 'Great dispatching!';
+  return 'Legendary dispatcher!';
+}
+
 async function showHome(): Promise<void> {
   game?.destroy();
   game = null;
   document.body.classList.remove('in-game');
+  stopMusic();
   app.innerHTML = '';
 
   const home = h(
@@ -82,7 +96,7 @@ async function showHome(): Promise<void> {
        <p class="pending" data-pending></p>
      </form>
      <section class="panel how">
-       <h2>How to play</h2>
+       <div class="how-head"><h2>How to play</h2><button type="button" class="btn ghost small" data-howto>Show the intro</button></div>
        <ol>
          <li>Tap an agent at the bottom, then a bug. Or drag the agent onto the bug.</li>
          <li>Bugs keep coming, faster and faster. Each one has a fuse: if it is not solved in time, it <b>explodes</b> and the game is over.</li>
@@ -116,6 +130,7 @@ async function showHome(): Promise<void> {
 
   ({ config, online } = await loadConfig());
   renderTeam();
+  $('[data-howto]', home).addEventListener('click', openIntro);
 
   $('[data-reroll]', home).addEventListener('click', () => {
     seed = randomSeed();
@@ -240,6 +255,7 @@ function showResult(round: Round, end: GameEnd, req: ScoreRequest): void {
     'main',
     'result',
     `<section class="result-head">
+       <div class="result-mascot"><div class="mascot-say">${mascotLine(summary.solved)}</div></div>
        <p class="muted">Bugs solved</p>
        <p class="big-score mono">${summary.solved}<small> 🐞</small></p>
        <p class="score-sub">${
@@ -268,6 +284,9 @@ function showResult(round: Round, end: GameEnd, req: ScoreRequest): void {
      <button class="btn primary big" type="button" data-again>Play again</button>`,
   );
   app.appendChild(view);
+  view.querySelector('.result-mascot')!.prepend(danceMascotEl());
+  view.prepend(soundToggle('result-sound'));
+  playMusic('music-menu', 1200);
   view.querySelectorAll<HTMLElement>('.result-agent').forEach((el) => {
     const m = round.team[Number(el.dataset.i)];
     el.querySelector('.ra-mascot')!.appendChild(mascotEl(m.id, 'idle-bob'));
@@ -291,5 +310,8 @@ function showResult(round: Round, end: GameEnd, req: ScoreRequest): void {
 
 startQueueSync();
 void flushQueue();
-void showHome();
+// A new visitor (fresh QR scan) first sees the how-to-play intro; it can be skipped.
+void showHome().then(() => {
+  if (!introSeen()) openIntro();
+});
 preloadSounds();

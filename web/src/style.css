@@ -320,7 +320,7 @@ label {
   --sy: 1.08;
 }
 
-/* Working on a machine: the agent's work sheet (4 x 2 frames, facing right). */
+/* Working on a bug: the agent's work sheet (4 x 2 frames, facing right). */
 .agent.solving .mascot .sprite {
   background-image: var(--work-sheet) !important;
   background-size: 400% 200%;
@@ -628,8 +628,41 @@ body.in-game {
   cursor: pointer;
 }
 
-.hud-sound[aria-pressed='true'] {
+.hud-sound[aria-pressed='true'],
+.intro-sound[aria-pressed='true'],
+.result-sound[aria-pressed='true'] {
   opacity: 0.6;
+}
+
+/* Sound on/off in the intro and on the result screen (same as the one in the game's HUD). */
+.intro-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.intro-sound,
+.result-sound {
+  font: inherit;
+  font-size: 1.1rem;
+  color: inherit;
+  width: 44px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+}
+
+.result {
+  position: relative;
+}
+
+.result-sound {
+  position: absolute;
+  top: calc(12px + var(--safe-t));
+  right: calc(12px + var(--safe-r));
+  z-index: 1;
 }
 
 .finished .hud-cell:first-child {
@@ -684,14 +717,9 @@ body.in-game {
   }
 }
 
-/* Task cards: every problem is a broken machine (web/public/machines/machine.png).
-   The sheet has 4 columns x 3 rows of 192x165 frames:
-     row 0 = running normally (used, tinted red, for malicious tasks)
-     row 1 = fixed, green graph on the screen (after a solve)
-     row 2 = cols 0-2 gears spinning (under repair), col 3 = JAMMED / CRITICAL (waiting for an agent)
-   Difficulty is visible four ways: size (set from game.ts), the colored glow under the machine,
-   the pips on its sign, and smoke (easy: none, medium: steam, hard: black smoke).
-   Malicious tasks: a red, blinking machine with a skull sign. */
+/* Task cards: a transparent cube spinning slowly inside a glowing ring, floating gently.
+   Color by difficulty: green = easy, yellow = medium, orange = hard.
+   Malicious tasks: a blinking red cube. */
 
 .card {
   position: absolute;
@@ -705,8 +733,7 @@ body.in-game {
   animation: pop-in 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
   transition: opacity 0.45s, transform 0.45s, filter 0.2s;
   --lvl: var(--easy);
-  --mach-w: var(--cube, 44px);
-  --mach-h: calc(var(--cube, 44px) * 0.86);
+  --cube-edge: calc(var(--cube, 44px) * 0.44);
 }
 
 .card.lvl-medium {
@@ -722,205 +749,105 @@ body.in-game {
   flex: none;
   width: var(--cube, 44px);
   height: var(--cube, 44px);
-}
-
-/* Colored floor glow under the machine. */
-.halo {
-  position: absolute;
-  left: 50%;
-  bottom: calc(var(--mach-h) * -0.12);
-  width: calc(var(--mach-w) * 1.05);
-  height: calc(var(--mach-h) * 0.42);
-  transform: translateX(-50%);
-  border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--lvl) 55%, transparent), color-mix(in srgb, var(--lvl) 14%, transparent) 70%, transparent);
-  transition: background 0.2s;
-}
-
-.machine {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  width: var(--mach-w);
-  height: var(--mach-h);
-  margin-left: calc(var(--mach-w) / -2);
-  transform-origin: 50% 100%;
-  pointer-events: none;
-}
-
-.machine-sprite {
-  position: absolute;
-  inset: 0;
-  background-image: url('/machines/machine.png');
-  background-repeat: no-repeat;
-  background-size: 400% 300%;
-  /* Broken: JAMMED / CRITICAL. */
-  background-position: 100% 100%;
-  /* Per machine (set in game.ts): faces left or right, and a small random tilt. */
-  transform: scaleX(var(--flip, 1)) rotate(var(--tilt, 0deg));
-  transform-origin: 50% 85%;
-  filter: drop-shadow(0 0 1.5px var(--lvl)) drop-shadow(0 0 5px color-mix(in srgb, var(--lvl) 55%, transparent));
-}
-
-/* A waiting machine rattles every now and then. */
-.card:not(.assigned) .machine,
-.card.doomed .machine {
-  animation: rattle 1.4s ease-in-out infinite;
+  animation: float 3s ease-in-out infinite alternate;
   animation-delay: var(--phase, 0s);
 }
 
-/* Under repair: gears spin, the machine hums. */
-.card.fixing .machine-sprite {
-  background-position-y: 100%;
-  animation: machine-fixing 0.33s step-end infinite;
-}
-
-.card.fixing .machine {
-  animation: hum 0.12s linear infinite;
-}
-
-.card.fixing .smoke {
-  display: none;
-}
-
-/* Smoke above the machine: steam for medium, thick black smoke for hard. */
-.smoke {
+.halo {
   position: absolute;
-  /* Rises from the right side of the machine, clear of the sign in the middle. */
-  left: calc(50% + var(--mach-w) * 0.3);
-  bottom: calc(var(--mach-h) * 0.62);
-  width: 0;
-  height: 0;
-  display: none;
-  pointer-events: none;
-}
-
-.card.lvl-medium:not(.mal) .smoke,
-.card.lvl-hard:not(.mal) .smoke {
-  display: block;
-}
-
-.smoke i {
-  position: absolute;
-  left: calc(var(--cube, 44px) * -0.1);
-  top: 0;
-  width: calc(var(--cube, 44px) * 0.22);
-  height: calc(var(--cube, 44px) * 0.22);
+  inset: -4px;
   border-radius: 50%;
-  background: rgba(235, 240, 250, 0.7);
-  filter: blur(1px);
-  opacity: 0;
-  animation: smoke 2.4s ease-out infinite;
+  background: radial-gradient(circle, color-mix(in srgb, var(--lvl) 22%, transparent) 0 58%, color-mix(in srgb, var(--lvl) 7%, transparent) 70%, transparent 74%);
+  transition: background 0.2s;
 }
 
-.smoke i:nth-child(2) {
-  animation-delay: 0.8s;
-  left: calc(var(--cube, 44px) * 0.05);
-}
-
-.smoke i:nth-child(3) {
-  animation-delay: 1.6s;
-}
-
-.card.lvl-medium .smoke i:nth-child(3) {
-  display: none;
-}
-
-.card.lvl-hard .smoke i {
-  width: calc(var(--cube, 44px) * 0.3);
-  height: calc(var(--cube, 44px) * 0.3);
-  /* Grey-brown smoke with a hot edge, so it reads on the dark field. */
-  background: radial-gradient(circle, rgba(150, 140, 135, 0.95) 0 45%, rgba(95, 88, 90, 0.85) 70%, rgba(255, 140, 50, 0.35));
-  filter: blur(1px);
-  animation-duration: 1.5s;
-}
-
-.card.lvl-hard .smoke i:nth-child(2) {
-  animation-delay: 0.5s;
-}
-
-.card.lvl-hard .smoke i:nth-child(3) {
-  animation-delay: 1s;
-}
-
-/* Sign on top of the machine: problem icon + difficulty pips. */
-.prob-sign {
+.ring {
   position: absolute;
-  left: 50%;
-  top: calc(var(--cube, 44px) - var(--mach-h) - 2px);
-  transform: translate(-50%, -55%);
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 5px 1px 3px;
-  border-radius: 999px;
-  background: rgba(10, 10, 20, 0.88);
-  border: 1.5px solid var(--lvl);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--lvl) 50%, transparent);
-  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  overflow: visible;
+}
+
+.ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--lvl) 45%, transparent);
+  stroke-width: 1.6;
+}
+
+.ring-fill {
+  fill: none;
+  stroke: var(--agent, var(--accent));
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  filter: drop-shadow(0 0 3px var(--agent, var(--accent)));
+  opacity: 0;
+}
+
+.card.assigned .ring-fill,
+.card.solved .ring-fill {
+  opacity: 1;
+}
+
+.cube-scene {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  perspective: 300px;
   pointer-events: none;
+}
+
+.cube {
+  width: var(--cube-edge);
+  height: var(--cube-edge);
+  position: relative;
+  transform-style: preserve-3d;
+  animation: spin 8s linear infinite;
+  animation-delay: var(--spin-phase, 0s);
+}
+
+.cube .f {
+  position: absolute;
+  inset: 0;
+  border: 1.6px solid var(--lvl);
+  background: color-mix(in srgb, var(--lvl) 13%, transparent);
+  box-shadow: inset 0 0 6px color-mix(in srgb, var(--lvl) 35%, transparent);
+}
+
+.cube .f1 {
+  transform: translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f2 {
+  transform: rotateY(180deg) translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f3 {
+  transform: rotateY(90deg) translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f4 {
+  transform: rotateY(-90deg) translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f5 {
+  transform: rotateX(90deg) translateZ(calc(var(--cube-edge) / 2));
+}
+.cube .f6 {
+  transform: rotateX(-90deg) translateZ(calc(var(--cube-edge) / 2));
 }
 
 .prob-icon {
+  position: absolute;
+  inset: 0;
   display: grid;
   place-items: center;
-  font-size: calc(var(--cube, 44px) * 0.22);
+  font-size: calc(var(--cube, 44px) * 0.27);
   font-weight: 800;
   line-height: 1;
   color: var(--lvl);
-}
-
-.prob-icon svg {
-  width: calc(var(--cube, 44px) * 0.26);
-  height: calc(var(--cube, 44px) * 0.26);
-}
-
-.pips {
-  display: flex;
-  gap: 2px;
-}
-
-.pips i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.pips i.on {
-  background: var(--lvl);
-  box-shadow: 0 0 3px var(--lvl);
-}
-
-/* Repair progress, in the agent's color. */
-.work-bar {
-  position: absolute;
-  left: 50%;
-  top: calc(var(--cube, 44px) - 6px);
-  width: calc(var(--mach-w) * 0.7);
-  height: 4px;
-  transform: translateX(-50%);
-  border-radius: 2px;
-  background: rgba(0, 0, 0, 0.55);
-  overflow: hidden;
-  opacity: 0;
-  transition: opacity 0.2s;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lvl) 85%, transparent)) drop-shadow(0 1px 1px #000);
   pointer-events: none;
-  z-index: 1;
-}
-
-.work-bar i {
-  display: block;
-  height: 100%;
-  background: var(--agent, var(--accent));
-  box-shadow: 0 0 6px var(--agent, var(--accent));
-  transform: scaleX(0);
-  transform-origin: 0 50%;
-}
-
-.card.fixing .work-bar,
-.card.solved .work-bar {
-  opacity: 1;
 }
 
 .chips {
@@ -932,8 +859,6 @@ body.in-game {
   font-size: 0.56rem;
   line-height: 1.15;
   color: var(--muted);
-  text-shadow: 0 1px 2px #000, 0 0 4px #000;
-  z-index: 1;
 }
 
 .card-eta {
@@ -943,8 +868,6 @@ body.in-game {
   color: var(--text);
   font-size: 0.6rem;
   white-space: nowrap;
-  text-shadow: 0 1px 2px #000;
-  z-index: 1;
 }
 
 .card-name {
@@ -962,84 +885,65 @@ body.in-game {
   text-shadow: 0 1px 3px #000, 0 0 6px #000;
 }
 
-@keyframes rattle {
-  0%,
-  22%,
-  100% {
-    transform: none;
+@keyframes float {
+  from {
+    transform: translateY(-2.5px) rotate(-1.5deg);
   }
-  4% {
-    transform: translateX(-2px) rotate(-2deg);
-  }
-  8% {
-    transform: translateX(2px) rotate(2deg);
-  }
-  12% {
-    transform: translateX(-1.5px) rotate(-1deg);
-  }
-  16% {
-    transform: translateX(1.5px) rotate(1deg);
+  to {
+    transform: translateY(2.5px) rotate(1.5deg);
   }
 }
 
-@keyframes hum {
-  50% {
-    transform: translateX(0.8px);
+@keyframes spin {
+  from {
+    transform: rotateX(-30deg) rotateY(0deg);
+  }
+  to {
+    transform: rotateX(-30deg) rotateY(360deg);
   }
 }
 
-@keyframes machine-fixing {
-  0% {
-    background-position-x: 0%;
-  }
-  33.33% {
-    background-position-x: 33.333%;
-  }
-  66.67%,
-  100% {
-    background-position-x: 66.667%;
-  }
-}
-
-@keyframes smoke {
-  0% {
-    opacity: 0;
-    transform: translate(0, 0) scale(0.5);
-  }
-  20% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(calc(var(--cube, 44px) * 0.12), calc(var(--cube, 44px) * -0.55)) scale(1.6);
-  }
-}
-
-/* Malicious: a red machine that runs normally and blinks, so it clearly stands apart from the bugs. */
+/* Malicious: red cube that blinks, so it clearly stands apart from the green / yellow / orange bugs. */
 .card.mal {
   --lvl: #ff2a3d;
 }
 
-.card.mal .machine-sprite {
-  background-position-y: 0%;
-  animation: walk-frames 1.2s step-end infinite;
-  filter: sepia(1) saturate(6) hue-rotate(-45deg) brightness(0.85) drop-shadow(0 0 2px #ff2a3d) drop-shadow(0 0 7px rgba(255, 42, 61, 0.7));
-}
-
 .card.mal .prob {
-  animation: mal-blink 0.9s ease-in-out infinite;
+  animation:
+    float 3s ease-in-out infinite alternate,
+    mal-blink 0.9s ease-in-out infinite;
+  animation-delay: var(--phase, 0s), 0s;
 }
 
 .card.mal.expiring .prob {
-  animation: mal-blink 0.45s ease-in-out infinite;
+  animation:
+    float 3s ease-in-out infinite alternate,
+    mal-blink 0.45s ease-in-out infinite;
 }
 
 .card.mal .halo {
-  background: radial-gradient(closest-side, rgba(255, 42, 61, 0.6), rgba(255, 42, 61, 0.16) 70%, transparent);
+  background: radial-gradient(circle, rgba(255, 42, 61, 0.3) 0 58%, rgba(255, 42, 61, 0.12) 70%, transparent 74%);
+}
+
+.card.mal .ring-track {
+  stroke: #ff2a3d;
+  stroke-width: 2.2;
+}
+
+.card.mal .cube .f {
+  border-color: #ff2a3d;
+  background: rgba(255, 42, 61, 0.2);
+  box-shadow: inset 0 0 8px rgba(255, 42, 61, 0.55);
+}
+
+.prob-icon svg {
+  width: calc(var(--cube, 44px) * 0.46);
+  height: calc(var(--cube, 44px) * 0.46);
 }
 
 .card.mal .prob-icon {
   color: #ffd9dd;
+  filter: drop-shadow(0 0 4px #ff2a3d) drop-shadow(0 1px 1px #000);
 }
 
 .card.mal .card-name {
@@ -1053,7 +957,7 @@ body.in-game {
     filter: drop-shadow(0 0 10px rgba(255, 42, 61, 0.95)) brightness(1.15);
   }
   50% {
-    opacity: 0.5;
+    opacity: 0.45;
     filter: drop-shadow(0 0 0 rgba(255, 42, 61, 0)) brightness(0.8);
   }
 }
@@ -1061,11 +965,11 @@ body.in-game {
 /* States */
 
 .card.targetable .halo {
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--lvl) 75%, transparent), color-mix(in srgb, var(--lvl) 22%, transparent) 70%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--lvl) 34%, transparent) 0 58%, color-mix(in srgb, var(--lvl) 12%, transparent) 70%, transparent 74%);
 }
 
 .card.mal.targetable .halo {
-  background: radial-gradient(closest-side, rgba(255, 42, 61, 0.75), rgba(255, 42, 61, 0.22) 70%, transparent);
+  background: radial-gradient(circle, rgba(255, 42, 61, 0.42) 0 58%, rgba(255, 42, 61, 0.16) 70%, transparent 74%);
 }
 
 .card.targetable .card-eta {
@@ -1074,8 +978,13 @@ body.in-game {
   border-radius: 6px;
 }
 
-.card.drop-over .machine {
-  filter: drop-shadow(0 0 3px var(--accent)) drop-shadow(0 0 10px var(--accent));
+.card.drop-over .prob {
+  filter: drop-shadow(0 0 10px var(--accent));
+}
+
+.card.drop-over .ring-track {
+  stroke: var(--accent);
+  stroke-width: 2.6;
 }
 
 .card.assigned {
@@ -1083,27 +992,21 @@ body.in-game {
 }
 
 .card.assigned .halo {
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--agent) 50%, transparent), transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--agent) 22%, transparent) 0 58%, transparent 74%);
+}
+
+.card.assigned .cube {
+  animation-duration: 2.2s;
 }
 
 .card.expiring .prob {
-  animation: blink 0.5s ease-in-out infinite alternate;
+  animation: float 3s ease-in-out infinite alternate, blink 0.5s ease-in-out infinite alternate;
 }
 
-/* Fixed: green graph on the screen, a little bounce, then gone. */
 .card.solved {
-  animation: machine-done 0.9s ease-out forwards;
-}
-
-.card.solved .machine-sprite {
-  background-position-y: 50%;
-  animation: walk-frames 0.5s step-end infinite;
-  filter: drop-shadow(0 0 2px var(--easy)) drop-shadow(0 0 10px var(--easy));
-}
-
-.card.solved .smoke,
-.card.solved .prob-sign {
-  display: none;
+  opacity: 0;
+  transform: scale(1.35);
+  filter: brightness(1.8);
 }
 
 .card.expired {
@@ -1115,27 +1018,6 @@ body.in-game {
   opacity: 0;
   transform: scale(1.3) rotate(-10deg);
   filter: drop-shadow(0 0 14px var(--danger)) saturate(2);
-}
-
-@keyframes machine-done {
-  0% {
-    transform: none;
-  }
-  15% {
-    transform: scale(1.12, 0.9);
-  }
-  30% {
-    transform: scale(0.95, 1.08);
-  }
-  45%,
-  70% {
-    transform: none;
-    opacity: 1;
-  }
-  100% {
-    transform: scale(0.6);
-    opacity: 0;
-  }
 }
 
 @keyframes pop-in {
@@ -2206,15 +2088,15 @@ body.in-game {
 
 /* Bugs that wait too long get impatient, then angry. */
 .card.impatient .halo {
-  background: radial-gradient(closest-side, rgba(255, 150, 60, 0.7), rgba(255, 150, 60, 0.2) 70%, transparent);
+  background: radial-gradient(circle, rgba(255, 150, 60, 0.38) 0 58%, rgba(255, 150, 60, 0.12) 70%, transparent 74%);
 }
 
 .card.angry .halo {
-  background: radial-gradient(closest-side, rgba(255, 70, 50, 0.85), rgba(255, 70, 50, 0.25) 70%, transparent);
+  background: radial-gradient(circle, rgba(255, 70, 50, 0.5) 0 58%, rgba(255, 70, 50, 0.18) 70%, transparent 74%);
   animation: angry-pulse 0.6s ease-in-out infinite alternate;
 }
 
-.card.angry .machine {
+.card.angry .cube-scene {
   animation: jitter 0.28s linear infinite;
 }
 
@@ -2538,13 +2420,13 @@ body.in-game {
 }
 
 /* An agent is on the way but will arrive too late. */
-.card.doomed .work-bar i {
-  background: var(--danger);
-  box-shadow: 0 0 6px var(--danger);
+.card.doomed .ring-fill {
+  stroke: var(--danger);
+  filter: drop-shadow(0 0 4px var(--danger));
 }
 
 .card.doomed .halo {
-  background: radial-gradient(closest-side, rgba(255, 70, 50, 0.75), rgba(255, 70, 50, 0.22) 70%, transparent);
+  background: radial-gradient(circle, rgba(255, 70, 50, 0.45) 0 58%, rgba(255, 70, 50, 0.16) 70%, transparent 74%);
 }
 
 /* The bug that ended the round. */
@@ -2667,4 +2549,793 @@ body.in-game {
     display: flex;
     justify-content: space-around;
   }
+}
+
+/* ---------- Booth mascot (dancing) ---------- */
+
+/* web/public/mascot/dance.webp: 3 x 3 poses; the bottom-left one is cut off in the sheet, so it is skipped. */
+.dance-mascot {
+  flex: none;
+  width: var(--dance-size, 96px);
+  aspect-ratio: 1;
+  background: url('/mascot/dance.webp') 0 0 / 300% 300% no-repeat;
+  animation:
+    mascot-dance 1.52s step-end infinite,
+    mascot-bob 0.38s ease-in-out infinite alternate;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45));
+}
+
+.dance-mascot.big {
+  --dance-size: clamp(120px, 38vw, 170px);
+}
+
+@keyframes mascot-dance {
+  0% {
+    background-position: 0% 0%;
+  }
+  12.5% {
+    background-position: 50% 0%;
+  }
+  25% {
+    background-position: 100% 0%;
+  }
+  37.5% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 50% 50%;
+  }
+  62.5% {
+    background-position: 100% 50%;
+  }
+  75% {
+    background-position: 50% 100%;
+  }
+  87.5%,
+  100% {
+    background-position: 100% 100%;
+  }
+}
+
+@keyframes mascot-bob {
+  to {
+    transform: translateY(-6px);
+  }
+}
+
+/* Speech bubble next to the mascot. */
+.mascot-say {
+  position: relative;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: #fff;
+  color: #14141f;
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.25;
+  box-shadow: 0 0 0 2px var(--accent2), 0 6px 16px rgba(0, 0, 0, 0.4);
+  animation: say-pop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  animation-delay: 0.25s;
+}
+
+.mascot-say::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: 50%;
+  margin-top: -6px;
+  border: 6px solid transparent;
+  border-right: 6px solid #fff;
+  border-left: 0;
+}
+
+@keyframes say-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+/* ---------- How-to-play intro ---------- */
+
+body.intro-open {
+  overflow: hidden;
+}
+
+.intro {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  padding: calc(10px + var(--safe-t)) calc(12px + var(--safe-r)) calc(12px + var(--safe-b)) calc(12px + var(--safe-l));
+  background:
+    radial-gradient(700px 420px at 90% -5%, rgba(139, 61, 255, 0.3), transparent 60%),
+    radial-gradient(600px 400px at -10% 105%, rgba(255, 49, 140, 0.22), transparent 60%),
+    linear-gradient(180deg, #0b0b16 0%, #10101f 100%);
+  animation: intro-in 0.3s ease-out;
+  transition: opacity 0.25s;
+}
+
+.intro.closing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes intro-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.intro-top,
+.intro-nav,
+.intro-track {
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+}
+
+.intro-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+}
+
+.intro-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.intro-dot {
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: width 0.25s, background 0.25s;
+}
+
+.intro-dot.on {
+  width: 24px;
+  background: var(--accent-grad);
+}
+
+.intro-skip {
+  font: 600 0.95rem var(--font);
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 8px 18px;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.intro-track {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  touch-action: pan-y;
+}
+
+.intro-slide {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 14px 6px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  opacity: 0;
+  transform: translateX(40px);
+  pointer-events: none;
+  transition: opacity 0.3s, transform 0.3s;
+}
+
+.intro-slide > :first-child {
+  margin-top: auto;
+}
+
+.intro-slide > :last-child {
+  margin-bottom: auto;
+}
+
+.intro .nowrap {
+  white-space: nowrap;
+}
+
+.intro-slide.left {
+  transform: translateX(-40px);
+}
+
+.intro-slide.on {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.intro-slide h2 {
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: clamp(1.35rem, 6.4vw, 1.7rem);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.intro-slide .grad {
+  background: var(--accent-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.intro-slide .danger {
+  color: #ff6b7a;
+}
+
+.intro-lead {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.45;
+  color: #d9d9ea;
+  max-width: 36ch;
+}
+
+.intro-note {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--muted);
+  max-width: 40ch;
+}
+
+.intro-tip {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 0.9rem;
+}
+
+.intro-hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.intro-hero.small .dance-mascot {
+  --dance-size: 78px;
+}
+
+.intro-goal {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(61, 220, 132, 0.1);
+  border: 1px solid rgba(61, 220, 132, 0.4);
+  font-size: 0.98rem;
+  line-height: 1.4;
+}
+
+.intro-goal.warn {
+  background: rgba(255, 138, 31, 0.1);
+  border-color: rgba(255, 138, 31, 0.45);
+}
+
+.intro-goal-icon {
+  font-size: 1.8rem;
+}
+
+.intro-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  padding-top: 8px;
+}
+
+.intro-nav .btn {
+  flex: 1;
+}
+
+/* Problem cubes inside the intro (same look as in the game, but in the page flow). */
+.intro-card-box {
+  position: relative;
+  padding-top: 8px;
+}
+
+.intro .intro-card {
+  position: relative;
+  width: calc(var(--cube, 50px) * 1.5);
+  height: calc(var(--cube, 50px) + 8px);
+  cursor: default;
+  pointer-events: none;
+}
+
+.intro .c-easy {
+  color: var(--easy);
+}
+
+.intro .c-medium {
+  color: var(--medium);
+}
+
+.intro .c-hard {
+  color: var(--hard);
+}
+
+/* "How to play" demo stage */
+.demo {
+  position: relative;
+  width: 100%;
+  height: 210px;
+  flex: none;
+  border-radius: 16px;
+  overflow: hidden;
+  background-color: rgba(255, 255, 255, 0.03);
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px;
+  border: 1px solid var(--panel-border);
+  text-align: left;
+}
+
+.demo .card {
+  cursor: default;
+}
+
+.demo-finger {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 34px;
+  line-height: 1;
+  z-index: 6;
+  transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.6));
+}
+
+.demo-finger::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: -6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  opacity: 0;
+}
+
+.demo-finger.tap::after {
+  animation: tap-ring 0.5s ease-out;
+}
+
+.demo-finger.away {
+  opacity: 0;
+}
+
+@keyframes tap-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+}
+
+.demo-plus {
+  position: absolute;
+  transform: translate(-50%, 0);
+  font-family: var(--font-head);
+  font-weight: 800;
+  font-size: 1.6rem;
+  color: var(--easy);
+  text-shadow: 0 0 10px rgba(61, 220, 132, 0.7), 0 2px 3px #000;
+  opacity: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.demo-plus.show {
+  animation: fx-rise 1.1s ease-out forwards;
+}
+
+.intro-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+}
+
+.intro-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid transparent;
+  transition: background 0.25s, border-color 0.25s, transform 0.25s;
+}
+
+.intro-steps li > b {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 0.85rem;
+}
+
+.intro-steps li.on {
+  background: rgba(255, 49, 140, 0.14);
+  border-color: var(--accent);
+  transform: scale(1.02);
+}
+
+.intro-steps li.on > b {
+  background: var(--accent-grad);
+}
+
+/* Agents slide */
+.intro-agents {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.intro-agent {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--agent) 16%, transparent), rgba(255, 255, 255, 0.03));
+  border: 1px solid color-mix(in srgb, var(--agent) 35%, transparent);
+  text-align: left;
+}
+
+.intro-agent-sprite {
+  width: 52px;
+  height: 58px;
+  flex: none;
+}
+
+.intro-agent-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.intro-agent-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.intro-agent-name b {
+  color: var(--agent);
+}
+
+.intro-agent-name span {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.stat-bar {
+  display: grid;
+  grid-template-columns: 20px 1fr 18px;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+
+.stat-bar i {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  position: relative;
+  overflow: hidden;
+}
+
+.stat-bar i::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: calc(var(--v) * 100%);
+  border-radius: 4px;
+  background: var(--agent);
+  box-shadow: 0 0 6px var(--agent);
+}
+
+.stat-bar b {
+  text-align: right;
+}
+
+.intro-legend {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* Difficulty slide */
+.intro-levels {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  width: 100%;
+  align-items: end;
+}
+
+.intro-level {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 0 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.intro-level b {
+  margin-top: 4px;
+  color: var(--lvl);
+}
+
+.intro-level span {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.intro-level.lvl-easy {
+  --lvl: var(--easy);
+}
+
+.intro-level.lvl-medium {
+  --lvl: var(--medium);
+}
+
+.intro-level.lvl-hard {
+  --lvl: var(--hard);
+}
+
+.intro-cues {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  font-size: 0.84rem;
+}
+
+.intro-cues li {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #d0d0e2;
+}
+
+.intro-cues b {
+  color: var(--text);
+}
+
+/* Fuse slide: the fuse burns down, the cube shakes harder, then BOOM; again. */
+.intro-fuse-demo {
+  position: relative;
+  padding: 4px 30px 12px;
+}
+
+.intro-fuse-card .fuse i {
+  animation: intro-fuse 4s linear infinite;
+}
+
+.intro-fuse-card .cube-scene {
+  animation: intro-shake 4s linear infinite;
+}
+
+.intro-fuse-card .prob {
+  animation: intro-flash 4s linear infinite;
+}
+
+.intro-boom {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font-size: 64px;
+  transform: translate(-50%, -50%) scale(0);
+  opacity: 0;
+  animation: intro-boom 4s ease-out infinite;
+  pointer-events: none;
+}
+
+@keyframes intro-fuse {
+  0% {
+    transform: scaleX(1);
+    background: hsl(130 85% 52%);
+  }
+  50% {
+    background: hsl(55 90% 52%);
+  }
+  85% {
+    transform: scaleX(0);
+    background: hsl(0 85% 55%);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes intro-shake {
+  0%,
+  40% {
+    transform: none;
+  }
+  50%,
+  60%,
+  70% {
+    transform: translateX(-1px) rotate(-1deg);
+  }
+  55%,
+  65%,
+  75% {
+    transform: translateX(1px) rotate(1deg);
+  }
+  78%,
+  82% {
+    transform: translateX(-3px) rotate(-3deg);
+  }
+  80%,
+  84% {
+    transform: translateX(3px) rotate(3deg);
+  }
+  86%,
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes intro-flash {
+  0%,
+  84% {
+    opacity: 1;
+    filter: none;
+  }
+  86% {
+    opacity: 1;
+    filter: brightness(2.4) saturate(3);
+  }
+  90%,
+  98% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes intro-boom {
+  0%,
+  84% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.2);
+  }
+  88% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.3);
+  }
+  97% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.eta-chip {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
+.eta-chip.late {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Malicious slide */
+.intro-mal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.intro-mal-arrow {
+  font-size: 1.8rem;
+}
+
+.intro-blocked {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #ff8a96;
+  --mascot-w: 50px;
+  --mascot-h: 60px;
+}
+
+.intro-blocked .agent {
+  position: relative;
+}
+
+/* The blocked agent keeps shaking in the intro (in the game it shakes three times). */
+.intro-blocked .agent.blocked .mascot {
+  animation: shake 0.4s ease-in-out infinite;
+  animation-delay: 0.6s;
+}
+
+/* ---------- Result screen: the mascot celebrates ---------- */
+
+.result-mascot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.result-mascot .dance-mascot {
+  --dance-size: 104px;
+}
+
+.result-mascot .mascot-say {
+  max-width: 190px;
+  text-align: left;
+}
+
+.how-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.how-head h2 {
+  margin: 0;
 }

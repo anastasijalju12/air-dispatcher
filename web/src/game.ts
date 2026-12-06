@@ -14,16 +14,15 @@ import {
   RoundState,
   type AgentId,
   type Assignment,
-  type ComplexityLevel,
   type Round,
   type RoundSummary,
   type Task,
 } from '../../shared/rules';
 import { escapeHtml, h, prefersReducedMotion, seconds, vibrate } from './dom';
-import { problemIcon } from './icons';
+import { problemCardClass, problemHtml, styleProblem } from './problem';
 import { mascotEl, platformUrl, setMascotView } from './mascot';
 import { line, PERSONALITIES } from './personality';
-import { isMuted, playMusic, playSound, setMuted, stopMusic } from './sound';
+import { playMusic, playSound, soundToggle, stopMusic } from './sound';
 
 export interface GameEnd {
   summary: RoundSummary;
@@ -37,8 +36,8 @@ interface Point {
 
 interface CardView {
   el: HTMLDivElement;
-  /** Repair progress bar under the machine (scaleX 0 = not started, 1 = done). */
-  progress: HTMLElement;
+  /** Progress ring around the cube (stroke-dashoffset 100 = empty, 0 = full). */
+  ring: SVGCircleElement;
   eta: HTMLElement;
   /** Fuse bar (bugs only). */
   fuse: HTMLElement | null;
@@ -52,7 +51,7 @@ interface Layout {
   fieldH: number;
   cardW: number;
   cardH: number;
-  /** Size of the box that holds the machine inside a card (the machine's bottom is the box's bottom). */
+  /** Size of the problem object (cube + ring) inside a card. */
   cube: number;
   mascotH: number;
   mascotW: number;
@@ -73,13 +72,6 @@ const END_DELAY_MS = 2200;
 const BORED_MS = 1500;
 /** Solves this close together build a combo. */
 const COMBO_MS = 3000;
-/** Machine width as a share of the card's box; harder bugs are bigger machines. */
-const MACHINE_BASE = 1.4;
-const MACHINE_SCALE: Record<ComplexityLevel, number> = { easy: 0.82, medium: 1, hard: 1.18 };
-/** Each machine is tilted a little (up to this many degrees either way), so they don't all look the same. */
-const MACHINE_TILT_DEG = 9;
-/** The machine sheet's frame is 192 x 165. */
-const MACHINE_RATIO = 165 / 192;
 /** Platform image is 240 x 154; agents stand this far down its top face. */
 const PLATFORM_RATIO = 154 / 240;
 const PLATFORM_FEET = 0.45;
@@ -145,7 +137,6 @@ export class Game {
         <div class="hud-cell"><span class="hud-label">Time</span><span class="hud-val mono" data-timer>0.0</span></div>
         <div class="hud-cell"><span class="hud-label">Solved</span><span class="hud-val mono" data-solved>0</span></div>
         <div class="hud-cell"><span class="hud-label">Next bug</span><span class="hud-val mono" data-next>-</span></div>
-        <button class="hud-sound" type="button" data-sound></button>
       </header>
       <div class="arena">
         <div class="field"></div>
@@ -221,7 +212,7 @@ export class Game {
     });
 
     this.bindInput();
-    this.bindSoundButton();
+    this.el.querySelector('.hud')!.appendChild(soundToggle('hud-sound'));
   }
 
   start(): void {
@@ -326,20 +317,14 @@ export class Game {
     return { x: ((a + 0.5) * W) / this.round.team.length, y: homeY };
   }
 
-  /** Width of a task's machine on screen. */
-  private machineWidth(task: Task): number {
-    const scale = task.kind === 'malicious' ? 1 : MACHINE_SCALE[complexityLevel(task.complexity)];
-    return Math.round(this.layout.cube * MACHINE_BASE * scale);
-  }
-
   /**
-   * Where the agent stands (feet) when working on a task: at the machine's right side, facing it,
+   * Where the agent stands (feet) when working on a task: at the cube's right side, facing it,
    * or at its left side when there is no room on the right.
    */
   private spot(task: Task): Point & { faceLeft: boolean } {
     const c = this.cardCenter(task);
     const { cube, cardH, mascotW, mascotH, W } = this.layout;
-    const reach = this.machineWidth(task) * 0.42 + mascotH * 0.22;
+    const reach = cube / 2 + mascotH * 0.22;
     const y = c.y - cardH / 2 + cube + 2;
     if (c.x + reach + mascotW * 0.6 <= W) return { x: c.x + reach, y, faceLeft: true };
     return { x: Math.max(mascotW * 0.6, c.x - reach), y, faceLeft: false };
@@ -434,14 +419,12 @@ export class Game {
           el.classList.toggle('expiring', left < BLINK_LAST_MS);
           this.renderFuse(task, view, t);
         } else el.classList.remove('expiring');
-        // The machine is under repair once the agent is there.
-        el.classList.toggle('fixing', t >= asg.arriveAt);
         const p = t < asg.arriveAt ? 0 : Math.min(1, (t - asg.arriveAt) / (asg.solvedAt - asg.arriveAt));
-        view.progress.style.transform = `scaleX(${p})`;
+        view.ring.style.strokeDashoffset = String(100 - p * 100);
       } else {
         // solved, expired, trapped or exploded: animate out, then remove.
         view.gone = true;
-        el.classList.remove('targetable', 'assigned', 'fixing', 'impatient', 'angry', 'expiring', 'doomed');
+        el.classList.remove('targetable', 'assigned', 'impatient', 'angry', 'expiring', 'doomed');
         const refused = status === 'expired' && task.kind === 'malicious';
         if (status === 'exploded') {
           el.classList.add('exploded');
@@ -449,35 +432,22 @@ export class Game {
         }
         el.classList.add(refused ? 'refused' : status);
         if (status === 'solved') {
-          view.progress.style.transform = 'scaleX(1)';
+          view.ring.style.strokeDashoffset = '0';
           this.onSolved(task, this.state.assignments.get(task.id)!);
         }
         if (refused) this.onRefused(task);
-        window.setTimeout(() => el.remove(), prefersReducedMotion() ? 150 : refused ? 1100 : status === 'solved' ? 950 : 650);
+        window.setTimeout(() => el.remove(), prefersReducedMotion() ? 150 : refused ? 1100 : 650);
       }
     }
   }
 
-  /**
-   * A problem is a broken machine. Difficulty shows in four ways at once: size (bigger = harder),
-   * the colored glow under it, the pips on its sign (1-3) and smoke (none / steam / black smoke).
-   */
   private createCard(task: Task): CardView {
     if (task.kind === 'bug') this.bugsShown++;
-    const level = complexityLevel(task.complexity);
-    const pips = task.kind === 'bug' ? { easy: 1, medium: 2, hard: 3 }[level] : 0;
+    const look = { kind: task.kind, level: complexityLevel(task.complexity), name: task.name, icon: task.icon };
     const el = h(
       'div',
-      `card lvl-${level}${task.kind === 'malicious' ? ' mal' : ''}`,
-      `<div class="prob">
-         <div class="halo"></div>
-         <div class="machine" aria-hidden="true"><div class="machine-sprite"></div></div>
-         <div class="smoke" aria-hidden="true"><i></i><i></i><i></i></div>
-         <span class="prob-sign"><span class="prob-icon">${problemIcon(task.name, task.icon)}</span>${
-           pips ? `<span class="pips">${'<i class="on"></i>'.repeat(pips)}${'<i></i>'.repeat(3 - pips)}</span>` : ''
-         }</span>
-         <div class="work-bar" aria-hidden="true"><i></i></div>
-       </div>
+      problemCardClass(look),
+      `${problemHtml(look)}
        ${task.kind === 'bug' ? '<div class="fuse" aria-hidden="true"><i></i></div>' : ''}
        <span class="chips mono"><span title="Distance">↕${task.distance}</span><span title="Complexity">⚙${task.complexity}</span></span>
        <b class="card-eta mono"></b>
@@ -485,24 +455,13 @@ export class Game {
     );
     el.dataset.k = String(task.id);
     el.setAttribute('role', 'button');
-    el.setAttribute('aria-label', `${task.name}, distance ${task.distance}, complexity ${task.complexity} (${task.kind === 'bug' ? level : 'malicious'})`);
-    const machW = this.machineWidth(task);
-    el.style.setProperty('--mach-w', `${machW}px`);
-    el.style.setProperty('--mach-h', `${Math.round(machW * MACHINE_RATIO)}px`);
-    // Pseudo-random but stable per task: the same task always has the same tilt.
-    const r = Math.abs(Math.sin(task.id * 12.9898 + 78.233) * 43758.5453) % 1;
-    el.style.setProperty('--tilt', `${((r * 2 - 1) * MACHINE_TILT_DEG).toFixed(1)}deg`);
-    // About half the machines face the other way (mirrored), also stable per task.
-    const r2 = Math.abs(Math.sin(task.id * 39.3468 + 11.135) * 24634.6345) % 1;
-    el.style.setProperty('--flip', r2 < 0.5 ? '-1' : '1');
-    // Each problem floats and spins a little out of step with the others.
-    el.style.setProperty('--phase', `${-((task.id * 0.37) % 1) * 3}s`);
-    el.style.setProperty('--spin-phase', `${-((task.id * 0.61) % 1) * 8}s`);
+    el.setAttribute('aria-label', `${task.name}, distance ${task.distance}, complexity ${task.complexity}`);
+    styleProblem(el, task.id);
     this.placeCard(task, el);
     this.field.appendChild(el);
     const view: CardView = {
       el,
-      progress: el.querySelector<HTMLElement>('.work-bar i')!,
+      ring: el.querySelector<SVGCircleElement>('.ring-fill')!,
       eta: el.querySelector('.card-eta')!,
       fuse: el.querySelector('.fuse i'),
       gone: false,
@@ -808,20 +767,6 @@ export class Game {
       this.fastMusic = true;
       playMusic('music-fast', 900);
     }
-  }
-
-  private bindSoundButton(): void {
-    const btn = this.el.querySelector<HTMLButtonElement>('[data-sound]')!;
-    const show = () => {
-      btn.textContent = isMuted() ? '🔇' : '🔊';
-      btn.setAttribute('aria-label', isMuted() ? 'Sound off. Tap to turn it on.' : 'Sound on. Tap to turn it off.');
-      btn.setAttribute('aria-pressed', String(isMuted()));
-    };
-    show();
-    btn.addEventListener('click', () => {
-      setMuted(!isMuted());
-      show();
-    });
   }
 
   private bindInput(): void {
