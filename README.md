@@ -4,8 +4,6 @@ A booth game for the JetBrains student hackathon (**BoothBait** challenge) that 
 
 A visitor scans a QR code and, on their own phone, dispatches three AI agents (out of four: ChatGPT, Junie, Claude, Gemini) to bugs that keep arriving faster and faster, until one of them blows up (usually after 1–2 minutes). They also have to watch out not to dispatch **malicious tasks** ("Drop production DB", "Force push to main"…). The laptop at the booth shows the QR code and a leaderboard of the best dispatchers.
 
-> All text in the game, on the server and in the code is in English (as required by the challenge). This README is intended for booth staff.
-
 ---
 
 ## Rules in brief
@@ -161,7 +159,6 @@ Requests from the laptop itself (`localhost`) have no limits: the booth laptop i
 
 - **No PWA installation**: a service worker and "Add to Home Screen" as an app require `https`, while the game runs over `http` on the local network. The game works in the browser right after scanning, so this isn't a problem.
 - **iOS doesn't vibrate** from the browser (Safari has no Vibration API). That's why an agent block is also shown visually (red flash, padlock).
-- **A seed can be memorized**: whoever knows the seed knows the layout. That's why there's a **daily challenge**, where everyone plays the same round and nobody has an advantage other than skill and speed.
 - Server-side validation guarantees that the moves are possible, but it can't prove that a human played them (a bot with perfect moves would pass). Rate limiting slows that down, and the admin can remove suspicious results.
 - Everything goes over `http`, so the PIN travels unencrypted over Wi-Fi. That's why you should use your own router or hotspot **with a password**, not an open network.
 - Fonts (Inter, JetBrains Mono, Sora) are loaded from Google Fonts. Without internet, system fonts are used.
